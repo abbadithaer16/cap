@@ -1,4 +1,4 @@
-import { Box } from "lucide-react";
+import { Box, ExternalLink } from "lucide-react";
 
 import brand from "@/brand.config";
 import { HeroPreview } from "@/components/HeroPreview";
@@ -7,15 +7,19 @@ import { btn, container } from "@/components/ui";
 import { dictionary } from "@/i18n";
 import { catalogFor } from "@/kitchen.catalog";
 import { picture } from "@/lib/assets";
-import { localePath, waLink } from "@/lib/site";
+import { fill, localePath, waLink } from "@/lib/site";
 import type { Lang } from "@/lib/site";
 
 /** Render of the preview design, shown until the live 3D preview is ready. */
 export const HERO_POSTER = "/configurator/kitchen-preview.jpg";
 
 export function Hero({ lang }: { lang: Lang }) {
-  const { hero } = dictionary(lang);
+  const d = dictionary(lang);
+  const { hero } = d;
   const poster = picture(HERO_POSTER);
+  const rating = brand.rating;
+  // "4.9 ★ on Google · 25 reviews": the star is drawn in the accent colour.
+  const [ratingBefore, ratingAfter] = rating ? fill(d.rating, { score: rating.score, count: rating.count }).split("★") : ["", ""];
   return (
     <section aria-labelledby="hero-title" className={`${container} pt-8 pb-14 sm:pt-12 lg:pt-16 lg:pb-24`}>
       <div className="grid items-center gap-10 lg:grid-cols-[1fr_1.05fr] lg:gap-14">
@@ -38,6 +42,22 @@ export function Hero({ lang }: { lang: Lang }) {
               {hero.secondaryCta}
             </a>
           </div>
+          {rating && (
+            <a
+              href={rating.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={fill(d.ratingLink, { score: rating.score, count: rating.count })}
+              className="mt-6 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-ink/15 bg-white px-4 text-sm font-bold text-ink transition-colors hover:border-ink/40"
+            >
+              <span dir="ltr">{ratingBefore.trim()}</span>
+              <span className="text-base leading-none text-accent" aria-hidden="true">
+                ★
+              </span>
+              <span>{ratingAfter.trim()}</span>
+              <ExternalLink className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+            </a>
+          )}
         </div>
         <HeroPreview
           config={catalogFor(lang)}

@@ -247,6 +247,24 @@ export interface ConfiguratorText {
     pendants: string;
     spots: string;
     none: string;
+    /** Prefix of LED light names, e.g. "LED". */
+    led: string;
+    ref: string;
+    name: string;
+    area: string;
+    visit: string;
+    visitYes: string;
+  };
+  /** Window shown before WhatsApp opens: optional name, area and visit request. */
+  sendDialog: {
+    title: string;
+    lead: string;
+    ref: string;
+    name: string;
+    area: string;
+    visit: string;
+    submit: string;
+    cancel: string;
   };
   snapshotTitle: string;
   /** "Start from one of our kitchens" strip above the 3D view. */
@@ -291,6 +309,8 @@ export interface WhatsAppTarget {
   number: string;
   /** Opening lines of the message, before the design summary. */
   intro: string;
+  /** Letters of the reference number, e.g. "AK" for AK-4821. */
+  refPrefix?: string;
 }
 
 export interface BrandInfo {

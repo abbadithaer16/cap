@@ -41,11 +41,23 @@ export interface BrandConfig {
     display?: string;
     /** First lines of every WhatsApp message sent from the site. */
     message: Localized;
+    /** Letters before the random reference number of a sent design, e.g. "AK" -> AK-4821. */
+    refPrefix?: string;
   };
+  /** Phone number as written on the page, e.g. "+968 9786 5811" (the call link uses its digits). */
+  phone?: string;
+  /** Google rating badge. Use real figures only. */
+  rating?: { score: string; count: number; url: string };
+  /** "Services": one line each, with a line icon. Empty or missing = section hidden. */
+  services?: { icon: ServiceIcon; title: Localized; text: Localized }[];
+  /** "Brands we work with", shown as text. Empty or missing = strip hidden. */
+  partners?: string[];
+  /** Link-preview image (1200 x 630) inside `public/`. */
+  ogImage?: string;
   city: Localized;
   /** Street and area, without the city. */
   address: Localized;
-  /** Google Maps link. Defaults to a search for the address and city. */
+  /** Google Maps link (rating badge and "Get directions"). Defaults to a search for the address and city. */
   mapsUrl?: string;
   /** Folder of project photos inside `public/`. Empty or missing = "Your projects here" placeholders. */
   gallery?: string;
@@ -74,3 +86,6 @@ export interface BrandKitchen {
   title: Localized;
   design: Omit<Partial<KitchenState>, "layout" | "walls">;
 }
+
+/** Line icons available for services (see components/Services.tsx). */
+export type ServiceIcon = "kitchen" | "wardrobe" | "vanity" | "living" | "appliance" | "design";

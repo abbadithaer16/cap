@@ -24,7 +24,7 @@ export function DesignPage({ lang }: { lang: Lang }) {
         <KitchenConfigurator
           className="h-full"
           config={catalogFor(lang)}
-          whatsapp={{ number: brand.whatsapp.number, intro: whatsappIntro(lang) }}
+          whatsapp={{ number: brand.whatsapp.number, intro: whatsappIntro(lang), refPrefix: brand.whatsapp.refPrefix }}
           brand={{ name: brand.name[lang], logo: logo?.large }}
           dir={dirOf(lang)}
           kitchens={kitchens}

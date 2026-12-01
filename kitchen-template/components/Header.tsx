@@ -38,7 +38,7 @@ export function Header({ lang, switchPath = "/", compact = false }: { lang: Lang
         {d.skipToContent}
       </a>
       <div className={`${container} flex ${compact ? "h-14 lg:h-16" : "h-16 lg:h-18"} items-center justify-between gap-2`}>
-        <a href={localePath(lang, "/")} className="min-w-0" aria-label={fill(d.homeLink, { brand: brand.name[lang] })}>
+        <a href={localePath(lang, "/")} className="flex min-h-11 min-w-0 items-center" aria-label={fill(d.homeLink, { brand: brand.name[lang] })}>
           <Logo lang={lang} variant="onDark" height={{ mobile: 36, desktop: 40 }} className="h-8 min-[380px]:h-9 lg:h-10" />
         </a>
 

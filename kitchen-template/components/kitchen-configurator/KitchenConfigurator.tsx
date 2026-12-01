@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronUp, Download, LoaderCircle, Moon, RotateCcw, Sparkles, Sun } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, LoaderCircle, Moon, RotateCcw, Sparkles, Sun, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -10,7 +10,7 @@ import { hasWebGL, isLowPowerDevice, isMobileDevice, prefersReducedMotion } from
 import { fridgeFit, islandSlot } from "./fit";
 import { WhatsAppGlyph } from "./icons";
 import type { KitchenCanvasHandle } from "./KitchenCanvas";
-import { buildMessage, summarize, whatsappUrl } from "./message";
+import { buildMessage, makeReference, summarize, whatsappUrl } from "./message";
 import { composeSnapshot, downloadBlob } from "./snapshot";
 import { STEP_KEYS, StepContent } from "./Steps";
 import type { TargetChoice } from "./Steps";
@@ -68,8 +68,16 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [activeKitchen, setActiveKitchen] = useState<string | null>(null);
+  // Bumped when a kitchen is chosen, so the 3D view re-frames from the default angle.
+  const [fitToken, setFitToken] = useState(0);
   const handleRef = useRef<KitchenCanvasHandle | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  // Send window: optional name, area and visit request, plus a reference number.
+  const sendRef = useRef<HTMLDialogElement>(null);
+  const [reference, setReference] = useState("");
+  const [sendName, setSendName] = useState("");
+  const [sendArea, setSendArea] = useState("");
+  const [sendVisit, setSendVisit] = useState(false);
 
   useEffect(() => {
     // Client-only, once after mount: restore the design, then capability checks.
@@ -87,6 +95,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
     if (kitchen) {
       setState(withKitchen(base, kitchen, config));
       setActiveKitchen(kitchen.id);
+      setFitToken((t) => t + 1);
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     } else if (saved) {
       setState(saved);
@@ -118,7 +127,9 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
     [state, islandFits, fridge.slot],
   );
   // Dragging a wall slider fires many events; let React skip stale rebuilds.
-  const deferred = useDeferredValue(state);
+  // The fit request travels with the design so the camera frames the right one.
+  const view = useMemo(() => ({ state, fitToken }), [state, fitToken]);
+  const deferred = useDeferredValue(view);
 
   const update = useCallback((patch: Partial<KitchenState>) => {
     setState((s) => ({ ...s, ...patch }));
@@ -128,11 +139,23 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
   const applyKitchen = (k: StartKitchen) => {
     setState((s) => withKitchen(s, k, config));
     setActiveKitchen(k.id);
+    setFitToken((t) => t + 1);
     setToast(fill(text.startApplied, k.title));
   };
 
   const summary = summarize(effective, config, text, dims);
-  const waHref = whatsappUrl(whatsapp.number, buildMessage(effective, config, text, whatsapp, dims));
+  const waHref = whatsappUrl(
+    whatsapp.number,
+    buildMessage(effective, config, text, whatsapp, dims, { ref: reference, name: sendName, area: sendArea, visit: sendVisit }),
+  );
+  const openSend = () => {
+    setReference(makeReference(whatsapp.refPrefix));
+    sendRef.current?.showModal();
+  };
+  const closeSend = () => sendRef.current?.close();
+  const sd = text.sendDialog;
+  const field =
+    "mt-1 block min-h-12 w-full rounded-md border border-line/60 bg-white px-3 text-base text-ink placeholder:text-muted/70 focus:border-accent";
 
   useEffect(() => {
     if (!toast) return;
@@ -169,8 +192,8 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
   const stepKey = STEP_KEYS[step];
   const panelId = `${idPrefix}-panel`;
   const chip =
-    "inline-flex min-h-10 items-center gap-1.5 rounded-full bg-white/95 px-3.5 text-sm font-bold text-ink shadow-sm ring-1 ring-ink/10 hover:bg-white";
-  const round = "grid size-10 place-items-center rounded-full shadow-sm ring-1 ring-ink/10";
+    "inline-flex min-h-11 items-center gap-1.5 rounded-full bg-white/95 px-3.5 text-sm font-bold text-ink shadow-sm ring-1 ring-ink/10 hover:bg-white";
+  const round = "grid size-11 place-items-center rounded-full shadow-sm ring-1 ring-ink/10";
 
   return (
     <div ref={rootRef} className={`flex flex-col lg:flex-row-reverse ${className}`}>
@@ -216,7 +239,8 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
               aria-label={text.viewLabel.replace("{summary}", summary.map(([k, v]) => `${k}: ${v}`).join(text.separator))}
             >
               <KitchenCanvas
-                state={deferred}
+                state={deferred.state}
+                fitToken={deferred.fitToken}
                 config={config}
                 quality={quality}
                 mobile={mobile}
@@ -313,7 +337,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
       >
         <button
           type="button"
-          className="flex w-full flex-col items-center pt-2 pb-1 lg:hidden"
+          className="flex min-h-10 w-full flex-col items-center pt-2 pb-1 lg:hidden"
           aria-expanded={expanded}
           aria-controls={panelId}
           onClick={() => setExpanded((v) => !v)}
@@ -371,7 +395,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
               >
                 <span
                   className={`grid size-5 place-items-center rounded-full text-[11px] font-bold tabular-nums ${
-                    active ? "bg-ink text-page" : "bg-line/20 text-ink"
+                    active ? "bg-accent text-white" : "bg-line/20 text-ink"
                   }`}
                   aria-hidden="true"
                 >
@@ -406,7 +430,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
               type="button"
               onClick={() => setStep((s) => Math.max(0, s - 1))}
               disabled={step === 0}
-              className="min-h-10 rounded-md px-3 text-sm text-muted hover:text-ink disabled:invisible"
+              className="min-h-11 rounded-md px-3 text-sm text-muted hover:text-ink disabled:invisible"
             >
               {text.back}
             </button>
@@ -414,7 +438,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
               type="button"
               onClick={() => setStep((s) => Math.min(STEP_KEYS.length - 1, s + 1))}
               disabled={step === STEP_KEYS.length - 1}
-              className="min-h-10 rounded-md border border-ink/20 px-4 text-sm font-bold text-ink hover:border-ink disabled:invisible"
+              className="min-h-11 rounded-md bg-accent px-5 text-sm font-bold text-white hover:bg-accent-hover disabled:invisible"
             >
               {text.next}
             </button>
@@ -422,19 +446,85 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
         </div>
 
         <div className="border-t border-line/25 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:px-6 lg:pb-6">
-          <a
-            href={waHref}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={openSend}
+            aria-haspopup="dialog"
             className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-accent px-3 text-center text-[15px] font-bold text-white transition-colors hover:bg-accent-hover"
           >
             <WhatsAppGlyph className="size-5 shrink-0" />
             {text.send}
-          </a>
+          </button>
           {/* Phones: the toast after downloading says the same, and the options need the room. */}
           {support === "ok" && <p className="mt-2 hidden text-xs leading-relaxed text-muted lg:block">{text.attachHint}</p>}
         </div>
       </section>
+
+      {/* Send window: bottom sheet on phones, centred box on larger screens. */}
+      <dialog
+        ref={sendRef}
+        aria-labelledby={`${idPrefix}-send-title`}
+        className="m-0 mt-auto max-h-[100dvh] w-full max-w-none overflow-y-auto rounded-t-lg bg-white p-0 text-ink backdrop:bg-black/55 sm:m-auto sm:max-w-md sm:rounded-lg"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) closeSend();
+        }}
+      >
+        <div className="px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pt-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 pt-1">
+              <h2 id={`${idPrefix}-send-title`} className="font-display text-xl font-bold">
+                {sd.title}
+              </h2>
+              <p className="text-sm text-muted">{sd.lead}</p>
+            </div>
+            <button
+              type="button"
+              onClick={closeSend}
+              aria-label={sd.cancel}
+              className="-me-2 grid size-11 shrink-0 place-items-center rounded-full text-muted hover:text-ink"
+            >
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          </div>
+          <p className="mt-3 inline-flex items-center gap-2 rounded-md bg-soft px-3 py-1.5 text-sm">
+            <span className="text-muted">{sd.ref}:</span>
+            <bdi className="font-bold tabular-nums">{reference}</bdi>
+          </p>
+          <div className="mt-4 space-y-3">
+            <label className="block text-sm font-bold">
+              {sd.name}
+              <input type="text" autoComplete="name" maxLength={60} value={sendName} onChange={(e) => setSendName(e.target.value)} className={field} />
+            </label>
+            <label className="block text-sm font-bold">
+              {sd.area}
+              <input type="text" autoComplete="address-level2" maxLength={60} value={sendArea} onChange={(e) => setSendArea(e.target.value)} className={field} />
+            </label>
+            <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-md border border-line/60 px-3 text-[15px] font-bold has-checked:border-accent">
+              <input
+                type="checkbox"
+                checked={sendVisit}
+                onChange={(e) => setSendVisit(e.target.checked)}
+                className="size-5 shrink-0"
+                style={{ accentColor: "var(--brand-accent)" }}
+              />
+              {sd.visit}
+            </label>
+          </div>
+          <a
+            href={waHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setTimeout(closeSend, 0)}
+            className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-accent px-3 text-[15px] font-bold text-white transition-colors hover:bg-accent-hover"
+          >
+            <WhatsAppGlyph className="size-5 shrink-0" />
+            {sd.submit}
+          </a>
+          <button type="button" onClick={closeSend} className="mt-2 flex min-h-11 w-full items-center justify-center rounded-md text-sm font-bold text-muted hover:text-ink">
+            {sd.cancel}
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

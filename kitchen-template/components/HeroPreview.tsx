@@ -41,7 +41,7 @@ export function HeroPreview({ config, poster, labels, designHref }: Props) {
           </span>
           <a
             href={designHref}
-            className="pointer-events-auto inline-flex min-h-9 items-center gap-1.5 rounded-sm bg-ink px-3 text-xs font-bold text-white hover:bg-black"
+            className="pointer-events-auto inline-flex min-h-10 items-center gap-1.5 rounded-sm bg-ink px-3 text-xs font-bold text-white hover:bg-black"
           >
             {labels.link}
             <ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />

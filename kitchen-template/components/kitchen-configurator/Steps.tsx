@@ -46,7 +46,7 @@ function SectionTitle({ children }: { children: ReactNode }) {
 /** Selectable tile: a real radio input, so arrow keys and screen readers work. */
 function Tile({ name, checked, onSelect, children }: { name: string; checked: boolean; onSelect: () => void; children: ReactNode }) {
   return (
-    <label className="relative flex min-h-11 cursor-pointer select-none flex-col items-center justify-center gap-1 rounded-md border border-line/45 bg-white px-2 py-2.5 text-center text-ink transition-colors has-checked:border-ink has-checked:bg-ink has-checked:text-page has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink">
+    <label className="relative flex min-h-11 cursor-pointer select-none flex-col items-center justify-center gap-1 rounded-md border border-line/45 bg-white px-2 py-2.5 text-center text-ink transition-colors has-checked:border-accent has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink">
       <input type="radio" name={name} checked={checked} onChange={onSelect} className="sr-only" />
       {children}
     </label>
@@ -74,7 +74,7 @@ function Chips<T extends string>({
         {options.map((o) => (
           <label
             key={o.id}
-            className="relative inline-flex min-h-10 cursor-pointer select-none items-center rounded-full border border-line/45 bg-white px-3.5 text-sm text-ink transition-colors has-checked:border-ink has-checked:bg-ink has-checked:font-bold has-checked:text-page has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink"
+            className="relative inline-flex min-h-11 cursor-pointer select-none items-center rounded-full border border-line/45 bg-white px-4 text-sm text-ink transition-colors has-checked:border-accent has-checked:bg-accent has-checked:font-bold has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink"
           >
             <input type="radio" name={name} checked={value === o.id} onChange={() => onChange(o.id)} className="sr-only" />
             {o.label}
@@ -126,7 +126,7 @@ function Swatch({
     <label className="relative flex w-14 shrink-0 cursor-pointer select-none flex-col items-center gap-1.5 text-center">
       <input type="radio" name={name} checked={checked} onChange={onSelect} className="peer sr-only" />
       <span
-        className="size-11 rounded-full border border-ink/15 ring-offset-2 ring-offset-white transition-shadow peer-checked:ring-2 peer-checked:ring-ink peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-ink"
+        className="size-11 rounded-full border border-ink/15 ring-offset-2 ring-offset-white transition-shadow peer-checked:ring-[3px] peer-checked:ring-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-ink"
         style={style}
       />
       <span className="text-[11px] leading-tight text-ink peer-checked:font-bold">{label}</span>
@@ -333,7 +333,7 @@ function ColorStep({ state, config, text, target, setTarget, update, idPrefix }:
           <button
             type="button"
             onClick={() => update({ colors: { upper: current, lower: current, island: current } })}
-            className="mt-2 text-xs font-bold text-accent-ink underline underline-offset-4"
+            className="mt-1 inline-flex min-h-10 items-center text-sm font-bold text-accent-ink underline underline-offset-4"
           >
             {text.sameForAll}
           </button>

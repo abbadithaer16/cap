@@ -96,6 +96,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: langScript }} />
+        {/* Preview image while siteUrl is not set (with siteUrl, the page metadata writes full URLs). */}
+        {brand.ogImage && !brand.siteUrl && (
+          <>
+            <meta property="og:image" content={brand.ogImage} />
+            <meta property="og:image:type" content="image/jpeg" />
+            <meta property="og:image:width" content="1200" />
+            <meta property="og:image:height" content="630" />
+            <meta name="twitter:image" content={brand.ogImage} />
+          </>
+        )}
       </head>
       <body className="min-h-dvh bg-page text-ink antialiased">{children}</body>
     </html>

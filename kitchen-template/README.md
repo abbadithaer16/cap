@@ -24,9 +24,11 @@ point any static host at `out/`.
 ## A new brand in one step
 
 Edit **`brand.config.ts`**: name (en/ar), tagline, logo paths, colours,
-WhatsApp number and message, city and address, default language, and
-optionally the project photos and "start from" kitchens. Nothing else in the
-code names the brand.
+WhatsApp number, message and reference prefix, phone, city and address,
+default language, and optionally the Google rating, services, partner
+brands, project photos, "start from" kitchens and the link-preview image.
+Nothing else in the code names the brand. Use real figures only for the
+rating; leave a field out to hide its section.
 
 Put the brand's files in the folder the config points to, e.g.
 `public/brands/<brand>/`:
@@ -37,6 +39,10 @@ Put the brand's files in the folder the config points to, e.g.
 | `logo.onLight` (dark artwork) | footer, downloaded design image | brand name as text / no logo on the image |
 | `icon` (512 x 512 PNG) | favicon and Apple touch icon | browser default |
 | `gallery/` photos | "Our Projects" (sorted by file name) | "Your projects here" placeholders |
+| `ogImage` (1200 x 630 JPG) | link previews on WhatsApp and social apps | no preview image |
+
+Make the preview image with
+`node scripts/make-og.mjs <logo for dark backgrounds> <photo> "<accent>" public/og.jpg`.
 
 Then run `npm run build`. To keep several brands side by side, copy the whole
 `kitchen-template` folder once per brand and edit its `brand.config.ts`.
@@ -58,10 +64,15 @@ Then run `npm run build`. To keep several brands side by side, copy the whole
 
 - **Languages**: the button in the header switches between English and
   العربية on the same page. The 3D design is kept when switching.
-- **WhatsApp**: "Send my design on WhatsApp" opens a chat with the number in
-  the config, starting with the config's message, then every choice: layout,
-  wall lengths, island, door, colours and finish, worktop, backsplash,
-  handles, fridge, lighting, seating, plants, wall paint and floor.
+- **WhatsApp**: "Send my design on WhatsApp" opens a small window with
+  optional name, area and "I'd like a measurement visit", then opens a chat
+  with the number in the config. The message starts with a reference such as
+  AK-4821, then the config's message, the visitor's details and every
+  choice on its own line: layout, wall lengths, island, door, colours and
+  finish, worktop, backsplash, handles, fridge, lighting, seating, plants,
+  wall paint and floor. In Arabic, the window and the message are Arabic.
+- **3D camera**: the kitchen fills about 80% of the view, and the camera
+  re-frames smoothly when the layout or sizes change or a kitchen is chosen.
 - **Start from one of our kitchens**: the strip above the 3D view (and the
   "Start from this kitchen" links under each project photo) loads the
   closest colours and materials for that photo. Layout and wall lengths are
@@ -69,8 +80,9 @@ Then run `npm run build`. To keep several brands side by side, copy the whole
 - **Demo mode** (`demo: true`): "Demo version for <brand>" in the footer and
   `<meta name="robots" content="noindex, nofollow">` on every page.
   `robots.txt` still allows crawling so search engines can see the tag.
-- **Link previews**: set `siteUrl` to the final address to add the preview
-  image and canonical URLs.
+- **Link previews**: Open Graph and Twitter tags on every page, in the page
+  language. Set `siteUrl` to the final address so the preview image URL is
+  absolute (WhatsApp needs the full URL); until then it is `/og.jpg`.
 
 ## Notes
 

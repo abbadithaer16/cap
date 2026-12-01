@@ -10,7 +10,7 @@
  *
  * Lighting: ACES filmic tone mapping, a procedural environment made of
  * Lightformer panels (no HDR download), a hemisphere fill and one "window"
- * directional light (soft shadows on desktop only). Night mode fades the day
+ * directional light with soft shadows (quality "high"). Night mode fades the day
  * light down and the LEDs, pendants and spots up. The light count never
  * changes, so toggling options never recompiles shaders.
  */
@@ -79,11 +79,13 @@ export interface KitchenCanvasProps {
   mode?: "full" | "preview";
   /** "low": no shadows, simpler plants, DPR capped at 1.25. */
   quality?: "high" | "low";
-  /** Phones and tablets: shadows off (ContactShadows stay). */
+  /** Phones and tablets. Shadows follow `quality` ("low" = none). */
   mobile?: boolean;
   reducedMotion?: boolean;
   /** One slow camera glide on first load. */
   intro?: boolean;
+  /** Change it to re-frame the kitchen from the default angle (e.g. after a kitchen is chosen). */
+  fitToken?: number;
   onReady?: () => void;
   /** Called once if the first two seconds run below 30 fps. */
   onWeak?: () => void;
@@ -111,8 +113,9 @@ const VIEWS: Record<LayoutId, View> = {
 };
 
 export default function KitchenCanvas(props: KitchenCanvasProps) {
-  const { mode = "full", quality = "high", mobile = false } = props;
-  const shadows = quality === "high" && !mobile;
+  const { mode = "full", quality = "high" } = props;
+  // Soft shadows wherever quality is "high"; weak devices are switched to "low" by the FPS probe.
+  const shadows = quality === "high";
   return (
     <Canvas
       frameloop="demand"
@@ -122,7 +125,7 @@ export default function KitchenCanvas(props: KitchenCanvasProps) {
       camera={{ fov: mode === "preview" ? 30 : 36, near: 0.1, far: 80, position: [4, 3, 7] }}
       onCreated={({ gl }) => {
         gl.toneMapping = ACESFilmicToneMapping;
-        gl.toneMappingExposure = 0.92;
+        gl.toneMappingExposure = 0.97;
       }}
     >
       <Scene {...props} mode={mode} quality={quality} shadows={shadows} />
@@ -148,6 +151,7 @@ function Scene({
   shadows,
   reducedMotion,
   intro,
+  fitToken = 0,
   onReady,
   onWeak,
   handleRef,
@@ -222,6 +226,9 @@ function Scene({
   }, [boundsKey]);
   const cx = (min.x + max.x) / 2;
   const cz = (min.z + max.z) / 2;
+  // What the camera frames: the cabinets, island, appliances and seating (not the room).
+  const fitPoints = useMemo(() => collectFitPoints(plan), [plan]);
+  const fitKey = useMemo(() => pointsKey(fitPoints), [fitPoints]);
   const span = Math.max(max.x - min.x, max.z - min.z) / 2 + 1.4;
 
   /* Lights and night mode. */
@@ -260,8 +267,8 @@ function Scene({
     (t: number) => {
       const L = lights.current;
       const mix = (a: number, b: number) => a + (b - a) * t;
-      if (L.hemi) L.hemi.intensity = mix(0.8, 0.1);
-      if (L.sun) L.sun.intensity = mix(2.3, 0.05);
+      if (L.hemi) L.hemi.intensity = mix(0.58, 0.1);
+      if (L.sun) L.sun.intensity = mix(3.1, 0.05);
       if (L.ledLight) L.ledLight.intensity = hasLed ? mix(0, 9) : 0;
       if (L.pendantLight) L.pendantLight.intensity = hasPendants ? mix(0, 7) : 0;
       if (L.spotLight) L.spotLight.intensity = hasSpots ? mix(0, 10) : 0;
@@ -307,7 +314,7 @@ function Scene({
 
   return (
     <>
-      <hemisphereLight ref={(l) => void (lights.current.hemi = l)} args={["#fdfbf7", "#cbbfae", 1]} />
+      <hemisphereLight ref={(l) => void (lights.current.hemi = l)} args={["#fdfbf7", "#b9ad9b", 1]} />
       <primitive object={lightTarget} position={[cx, 0.4, cz]} />
       {/* Daylight through the window: the only shadow caster (desktop). */}
       <directionalLight
@@ -317,7 +324,7 @@ function Scene({
         color="#fff2df"
         castShadow={shadows}
         shadow-mapSize={[1024, 1024]}
-        shadow-radius={4}
+        shadow-radius={6}
         shadow-bias={-0.0004}
         shadow-normalBias={0.025}
         shadow-camera-left={-span}
@@ -385,9 +392,9 @@ function Scene({
         position={[cx, 0.002, cz]}
         scale={[max.x - min.x + 1.6, max.z - min.z + 1.6]}
         resolution={quality === "low" ? 256 : 512}
-        blur={2.4}
+        blur={2.1}
         far={1.6}
-        opacity={0.55}
+        opacity={0.72}
         color="#2a231b"
       />
 
@@ -410,13 +417,14 @@ function Scene({
       <Rig
         controlsRef={controlsRef}
         cancelRef={cancelCamera}
-        min={min}
-        max={max}
+        points={fitPoints}
+        pointsKey={fitKey}
         layout={state.layout}
         preview={preview}
         reducedMotion={!!reducedMotion}
         intro={!!intro && !reducedMotion && !preview}
         resetToken={resetToken}
+        fitToken={fitToken}
       />
       <Ready onReady={onReady} />
       {onWeak && quality === "high" && <FpsProbe onWeak={onWeak} />}
@@ -648,23 +656,86 @@ function PreviewTouch({ controlsRef }: { controlsRef: RefObject<OrbitControlsImp
   return null;
 }
 
-/** Distance at which every corner of the box fits in the frustum. */
-function fitDistance(min: Vector3, max: Vector3, target: Vector3, dir: Vector3, fov: number, aspect: number, margin: number) {
+/** Share of the canvas the kitchen should fill (the larger of width and height). */
+const FILL = { full: 0.8, preview: 0.86 };
+const FIT_KEYS: MatKey[] = ["frontUpper", "frontLower", "frontIsland", "carcassUpper", "carcassLower", "carcassIsland", "worktop", "splash", "steel"];
+
+/** Points (metres, xyz) the camera should keep in frame: furniture vertices plus seating. */
+function collectFitPoints(plan: KitchenPlan): Float32Array {
+  const out: number[] = [];
+  for (const key of FIT_KEYS) {
+    const pos = plan.geometries[key]?.getAttribute("position");
+    if (!pos) continue;
+    const stride = Math.max(1, Math.ceil(pos.count / 3000));
+    for (let i = 0; i < pos.count; i += stride) out.push(pos.getX(i) / 100, pos.getY(i) / 100, pos.getZ(i) / 100);
+  }
+  const a = plan.anchors;
+  const around = (p: Placement, r: number, h: number) => {
+    for (const dx of [-r, r]) for (const dz of [-r, r]) for (const y of [0, h]) out.push((p.x + dx) / 100, y / 100, (p.z + dz) / 100);
+  };
+  for (const s of a.stools) around(s, 20, 78);
+  for (const c of a.chairs) around(c, 24, 90);
+  if (a.table) around(a.table, 60, 76);
+  return new Float32Array(out);
+}
+
+/** Changes only when the framed shape changes (never for colours or materials). */
+function pointsKey(p: Float32Array) {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) {
+    lo[k] = Math.min(lo[k], p[i + k]);
+    hi[k] = Math.max(hi[k], p[i + k]);
+  }
+  return [...lo, ...hi].map((v) => v.toFixed(2)).join(",") + `:${p.length}`;
+}
+
+/**
+ * Camera target and distance so that, seen from `dir`, the points fill
+ * `fill` of the frame and sit in its centre (a few refinement passes).
+ */
+function fitView(points: Float32Array, dir: Vector3, fov: number, aspect: number, fill: number) {
   const f = dir.clone().negate();
   const right = new Vector3().crossVectors(f, UP).normalize();
   const up = new Vector3().crossVectors(right, f).normalize();
-  const tanV = Math.tan((fov * Math.PI) / 360) * margin;
+  const tanV = Math.tan((fov * Math.PI) / 360) * fill;
   const tanH = tanV * aspect;
-  let d = 0;
+  const target = new Vector3();
+  const lo = new Vector3(Infinity, Infinity, Infinity);
+  const hi = new Vector3(-Infinity, -Infinity, -Infinity);
   const p = new Vector3();
-  for (const x of [min.x, max.x])
-    for (const y of [min.y, max.y])
-      for (const z of [min.z, max.z]) {
-        p.set(x, y, z).sub(target);
-        const depth = p.dot(f);
-        d = Math.max(d, Math.abs(p.dot(right)) / tanH - depth, Math.abs(p.dot(up)) / tanV - depth);
-      }
-  return d;
+  for (let i = 0; i < points.length; i += 3) {
+    p.fromArray(points, i);
+    lo.min(p);
+    hi.max(p);
+  }
+  if (!Number.isFinite(lo.x)) return { target: new Vector3(0, 0.85, 0), dist: 6 };
+  target.addVectors(lo, hi).multiplyScalar(0.5);
+
+  let dist = 1;
+  for (let pass = 0; pass < 4; pass++) {
+    dist = 0;
+    for (let i = 0; i < points.length; i += 3) {
+      p.fromArray(points, i).sub(target);
+      const z = p.dot(f);
+      dist = Math.max(dist, Math.abs(p.dot(right)) / tanH - z, Math.abs(p.dot(up)) / tanV - z);
+    }
+    if (pass === 3) break;
+    // Centre the projected shape: shift the target by the middle of its screen extents.
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < points.length; i += 3) {
+      p.fromArray(points, i).sub(target);
+      const depth = dist + p.dot(f);
+      const sx = p.dot(right) / depth;
+      const sy = p.dot(up) / depth;
+      x0 = Math.min(x0, sx);
+      x1 = Math.max(x1, sx);
+      y0 = Math.min(y0, sy);
+      y1 = Math.max(y1, sy);
+    }
+    target.addScaledVector(right, ((x0 + x1) / 2) * dist).addScaledVector(up, ((y0 + y1) / 2) * dist);
+  }
+  return { target, dist };
 }
 
 function direction(az: number, polar: number) {
@@ -674,26 +745,31 @@ function direction(az: number, polar: number) {
 interface RigProps {
   controlsRef: RefObject<OrbitControlsImpl | null>;
   cancelRef: RefObject<() => void>;
-  min: Vector3;
-  max: Vector3;
+  points: Float32Array;
+  pointsKey: string;
   layout: LayoutId;
   preview: boolean;
   reducedMotion: boolean;
   intro: boolean;
   resetToken: number;
+  fitToken: number;
 }
 
 /**
- * Frames the kitchen: on load (with one slow glide from a wide angle), on
- * layout changes and on "reset view". Any touch on the canvas stops a move.
+ * Frames the kitchen so it fills ~80% of the canvas: on load (one slow
+ * glide from a wide angle), and with a short smooth move whenever the
+ * layout or sizes change, a kitchen is chosen (`fitToken`) or the view is
+ * reset. Any touch on the canvas stops a move.
  */
-function Rig({ controlsRef, cancelRef, min, max, layout, preview, reducedMotion, intro, resetToken }: RigProps) {
+function Rig({ controlsRef, cancelRef, points, pointsKey, layout, preview, reducedMotion, intro, resetToken, fitToken }: RigProps) {
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const width = useThree((s) => s.size.width);
   const height = useThree((s) => s.size.height);
   const invalidate = useThree((s) => s.invalidate);
   const anim = useRef<{ p0: Vector3; p1: Vector3; t0: Vector3; t1: Vector3; t: number; duration: number; smooth: boolean } | null>(null);
-  const last = useRef<{ layout: LayoutId; reset: number; min: Vector3 } | null>(null);
+  const last = useRef<{ layout: LayoutId; reset: number; fit: number; key: string } | null>(null);
+  const pointsRef = useRef(points);
+  pointsRef.current = points;
 
   useEffect(() => {
     cancelRef.current = () => {
@@ -706,17 +782,16 @@ function Rig({ controlsRef, cancelRef, min, max, layout, preview, reducedMotion,
     if (!controls || width === 0 || height === 0) return;
     const prev = last.current;
     const first = prev === null;
-    const angleReset = first || prev.layout !== layout || prev.reset !== resetToken;
-    const boundsChanged = !first && prev.min !== min;
-    last.current = { layout, reset: resetToken, min };
+    const angleReset = first || prev.layout !== layout || prev.reset !== resetToken || prev.fit !== fitToken;
+    const shapeChanged = !first && prev.key !== pointsKey;
+    last.current = { layout, reset: resetToken, fit: fitToken, key: pointsKey };
 
     const v = VIEWS[layout];
-    const az = angleReset ? v.az : controls.getAzimuthalAngle();
-    const polar = angleReset ? v.polar : controls.getPolarAngle();
-    const target = new Vector3((min.x + max.x) / 2, preview ? 0.95 : 0.85, (min.z + max.z) / 2);
+    // Mid-move, aim from where the move ends, not from a frame in between.
+    const az = angleReset ? v.az : anim.current?.smooth ? v.az : controls.getAzimuthalAngle();
+    const polar = angleReset ? v.polar : anim.current?.smooth ? v.polar : controls.getPolarAngle();
     const dir = direction(az, polar);
-    const aspect = width / height;
-    const dist = fitDistance(min, max, target, dir, camera.fov, aspect, preview ? 0.96 : 0.88);
+    const { target, dist } = fitView(pointsRef.current, dir, camera.fov, width / height, preview ? FILL.preview : FILL.full);
     controls.minDistance = preview ? dist : Math.min(1.5, dist * 0.55);
     controls.maxDistance = preview ? dist : Math.max(dist * 1.6, 4);
     const pos = target.clone().addScaledVector(dir, dist);
@@ -729,8 +804,17 @@ function Rig({ controlsRef, cancelRef, min, max, layout, preview, reducedMotion,
       controls.target.copy(target);
       controls.update();
       anim.current = { p0: start, p1: pos, t0: target.clone(), t1: target, t: 0, duration: 2.5, smooth: true };
-    } else if (!first && !reducedMotion && (angleReset || boundsChanged)) {
-      anim.current = { p0: camera.position.clone(), p1: pos, t0: controls.target.clone(), t1: target, t: 0, duration: 0.6, smooth: false };
+    } else if (!first && !reducedMotion && angleReset) {
+      // New layout, chosen kitchen or reset: swing round to the default angle.
+      anim.current = { p0: camera.position.clone(), p1: pos, t0: controls.target.clone(), t1: target, t: 0, duration: 0.9, smooth: true };
+    } else if (!first && !reducedMotion && shapeChanged) {
+      // New sizes: keep the visitor's angle, ease to the new framing.
+      if (anim.current?.smooth) {
+        anim.current.p1 = pos;
+        anim.current.t1 = target;
+      } else {
+        anim.current = { p0: camera.position.clone(), p1: pos, t0: controls.target.clone(), t1: target, t: 0, duration: 0.6, smooth: false };
+      }
     } else if (!anim.current || !anim.current.smooth) {
       anim.current = null;
       camera.position.copy(pos);
@@ -741,7 +825,7 @@ function Rig({ controlsRef, cancelRef, min, max, layout, preview, reducedMotion,
       anim.current.t1 = target;
     }
     invalidate();
-  }, [controlsRef, camera, min, max, layout, preview, reducedMotion, intro, resetToken, width, height, invalidate]);
+  }, [controlsRef, camera, pointsKey, layout, preview, reducedMotion, intro, resetToken, fitToken, width, height, invalidate]);
 
   const tmp = useMemo(() => new Vector3(), []);
   useFrame((_, delta) => {

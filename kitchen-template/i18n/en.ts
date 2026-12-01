@@ -23,7 +23,17 @@ export const en = {
     description: "{tagline} in {city}. Design your kitchen in 3D, choose the layout, colours and worktop, and send it to us on WhatsApp.",
     designTitle: "Design your kitchen in 3D",
     designDescription: "Design your kitchen in 3D: layout, sizes, door, colours, worktop and handles. Then send the design on WhatsApp.",
+    /** Link previews (Open Graph, Twitter). */
+    ogTitle: "{brand} | Design your kitchen in 3D",
+    ogDescription: "Pick your layout, colours and marble, then send your design to us on WhatsApp.",
+    ogImageAlt: "{brand} logo next to one of their kitchens",
   },
+
+  /** Google rating badge; {score} and {count} come from brand.config.ts. */
+  rating: "{score} ★ on Google · {count} reviews",
+  ratingLink: "{score} stars on Google from {count} reviews, opens Google Maps",
+
+  partners: { title: "Brands we work with" },
 
   hero: {
     title: "See your kitchen before it's made",
@@ -61,22 +71,15 @@ export const en = {
     ],
   },
 
-  services: {
-    title: "Services",
-    lead: "From the first sketch to the last handle.",
-    items: [
-      { icon: "made-to-order", title: "Made-to-order kitchens", text: "Designed, made and installed to fit your space." },
-      { icon: "design-3d", title: "3D design before production", text: "See your kitchen's sizes and colours before we start making it." },
-      { icon: "measure", title: "On-site measuring", text: "We visit and take exact measurements before the design." },
-      { icon: "install", title: "Installation", text: "Our team fits the kitchen at your place." },
-    ],
-  },
+  services: { title: "Services" },
 
   contact: {
     title: "Visit us",
     address: "Address",
+    phone: "Phone",
     whatsapp: "WhatsApp",
-    openMap: "Open in Maps",
+    call: "Call",
+    directions: "Get directions",
   },
 
   footer: {
@@ -179,6 +182,22 @@ export const en = {
       pendants: "pendants",
       spots: "ceiling spots",
       none: "None",
+      led: "LED",
+      ref: "Ref",
+      name: "Name",
+      area: "Area",
+      visit: "Measurement visit",
+      visitYes: "Yes, please",
+    },
+    sendDialog: {
+      title: "Send your design",
+      lead: "All fields are optional.",
+      ref: "Reference",
+      name: "Your name",
+      area: "Your area",
+      visit: "I'd like a measurement visit",
+      submit: "Open WhatsApp",
+      cancel: "Cancel",
     },
     snapshotTitle: "Draft design",
     startTitle: "Start from one of our kitchens",

@@ -62,7 +62,7 @@ export function summarize(state: KitchenState, config: KitchenConfiguratorConfig
     state.fridge === "none" ? t.none : `${label(config.fridges, state.fridge)} (${label(config.fridgePositions, state.fridgePosition)})`,
   ]);
   const light: string[] = [];
-  if (state.led !== "none") light.push(`LED ${label(config.leds, state.led)}`);
+  if (state.led !== "none") light.push(`${t.led} ${label(config.leds, state.led)}`);
   if (island && state.pendant !== "none") {
     light.push(`${island.pendants} ${t.pendants} ${label(config.pendants, state.pendant)} (${label(config.pendantShapes, state.pendantShape)})`);
   }
@@ -85,16 +85,39 @@ export function summarize(state: KitchenState, config: KitchenConfiguratorConfig
   return items;
 }
 
-/** WhatsApp message: the brand's opening lines, a bold title, then one choice per line. */
+/** What the visitor adds in the send window (all optional). */
+export interface SendDetails {
+  ref?: string;
+  name?: string;
+  area?: string;
+  visit?: boolean;
+}
+
+/** A reference like "AK-4821" so the business can quote the design back. */
+export function makeReference(prefix = "REF") {
+  return `${prefix}-${1000 + Math.floor(Math.random() * 9000)}`;
+}
+
+/**
+ * WhatsApp message: the reference first, the brand's opening lines, the
+ * visitor's details, then a bold title and one choice per line.
+ */
 export function buildMessage(
   state: KitchenState,
   config: KitchenConfiguratorConfig,
   text: ConfiguratorText,
   whatsapp: WhatsAppTarget,
   dims: Dimensions,
+  details: SendDetails = {},
 ) {
+  const t = text.message;
+  const head = details.ref ? [`*${t.ref}: ${details.ref}*`] : [];
+  const about: string[] = [];
+  if (details.name?.trim()) about.push(`${t.name}: ${details.name.trim()}`);
+  if (details.area?.trim()) about.push(`${t.area}: ${details.area.trim()}`);
+  if (details.visit) about.push(`${t.visit}: ${t.visitYes}`);
   const lines = summarize(state, config, text, dims).map(([k, v]) => `• ${k}: ${v}`);
-  return [whatsapp.intro, "", `*${text.message.title}*`, ...lines].join("\n");
+  return [...head, whatsapp.intro, ...(about.length ? ["", ...about] : []), "", `*${t.title}*`, ...lines].join("\n");
 }
 
 export function whatsappUrl(number: string, message: string) {

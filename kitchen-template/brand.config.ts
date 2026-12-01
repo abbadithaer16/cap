@@ -35,10 +35,59 @@ const brand = {
       en: "Hello Alman Kitchens, I'm interested in a kitchen.",
       ar: "مرحبا مطابخ ألمان، أبي أستفسر عن مطبخ.",
     },
+    refPrefix: "AK",
   },
+  phone: "+968 9786 5811",
 
   city: { en: "Muscat", ar: "مسقط" },
-  address: { en: "Al Nahda Street, Al Qurm", ar: "شارع النهضة، القرم" },
+  address: {
+    en: "Sabco Shopping Centre, near Pizza Hut Building, Al Nahda Street, Al Qurm",
+    ar: "مركز سابكو التجاري، قرب مبنى بيتزا هت، شارع النهضة، القرم",
+  },
+  mapsUrl: "https://www.google.com/maps/search/?api=1&query=Alman+Kitchens+Al+Nahda+Street+Muscat",
+
+  rating: {
+    score: "4.9",
+    count: 25,
+    url: "https://www.google.com/maps/search/?api=1&query=Alman+Kitchens+Al+Nahda+Street+Muscat",
+  },
+
+  services: [
+    {
+      icon: "kitchen",
+      title: { en: "Kitchens", ar: "مطابخ" },
+      text: { en: "Made-to-measure kitchens, designed around your space.", ar: "مطابخ على المقاس، مصمّمة حسب مساحتكم." },
+    },
+    {
+      icon: "wardrobe",
+      title: { en: "Wardrobes & Closets", ar: "كبتات وغرف ملابس" },
+      text: { en: "Built-in wardrobes and walk-in closets.", ar: "كبتات ملابس مدمجة وغرف ملابس." },
+    },
+    {
+      icon: "vanity",
+      title: { en: "Bathroom Vanities", ar: "مغاسل الحمّامات" },
+      text: { en: "Vanity units made to suit your bathroom.", ar: "وحدات مغاسل تناسب حمّامكم." },
+    },
+    {
+      icon: "living",
+      title: { en: "Living Furniture", ar: "أثاث الصالات" },
+      text: { en: "TV units, shelving and storage for living rooms.", ar: "وحدات تلفزيون ورفوف وتخزين للصالات والمجالس." },
+    },
+    {
+      icon: "appliance",
+      title: { en: "Built-in Appliances", ar: "أجهزة مدمجة" },
+      text: { en: "Built-in appliances, fitted with your kitchen.", ar: "أجهزة مدمجة تنركّب مع مطبخكم." },
+    },
+    {
+      icon: "design",
+      title: { en: "Interior Design", ar: "تصميم داخلي" },
+      text: { en: "Help choosing layouts, materials and colours.", ar: "نساعدكم تختارون التوزيع والخامات والألوان." },
+    },
+  ],
+
+  partners: ["Blum", "Hettich", "Electrolux", "Gorenje", "Ariston", "Candy", "Indesit", "Carysil"],
+
+  ogImage: "/og.jpg",
 
   gallery: "/brands/alman/gallery",
 

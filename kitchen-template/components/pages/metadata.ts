@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 
 import brand from "@/brand.config";
-import { HERO_POSTER } from "@/components/Hero";
 import { dictionary } from "@/i18n";
 import { LANGS, brandVars, fill, localePath } from "@/lib/site";
 import type { Lang } from "@/lib/site";
@@ -19,6 +18,11 @@ export function pageMetadata(lang: Lang, page: "/" | "/design/"): Metadata {
         alternates: { canonical: path, languages: Object.fromEntries(LANGS.map((l) => [l, localePath(l, page)])) },
       }
     : {};
+  // Link previews: same card on every page, in the page language.
+  const ogTitle = fill(d.ogTitle, vars);
+  const ogDescription = d.ogDescription;
+  const image = brand.ogImage ? { url: brand.ogImage, width: 1200, height: 630, alt: fill(d.ogImageAlt, vars) } : null;
+  const absolute = Boolean(brand.siteUrl);
   return {
     title: { absolute: title },
     description,
@@ -26,10 +30,17 @@ export function pageMetadata(lang: Lang, page: "/" | "/design/"): Metadata {
     openGraph: {
       type: "website",
       siteName: brand.name[lang],
-      title,
-      description,
+      title: ogTitle,
+      description: ogDescription,
       locale: lang === "ar" ? "ar" : "en",
-      ...(brand.siteUrl ? { url: path, images: [{ url: HERO_POSTER }] } : {}),
+      // Without siteUrl, app/layout.tsx writes the image tags with a relative path.
+      ...(absolute ? { url: path, ...(image ? { images: [image] } : {}) } : {}),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: ogTitle,
+      description: ogDescription,
+      ...(absolute && image ? { images: [{ url: image.url, alt: image.alt }] } : {}),
     },
   };
 }

@@ -40,6 +40,9 @@ export const mapsUrl =
 
 export const whatsappDisplay = brand.whatsapp.display ?? `+${brand.whatsapp.number}`;
 
+/** tel: link for the phone in the config (digits and a leading +). */
+export const telLink = brand.phone ? `tel:${brand.phone.replace(/[^\d+]/g, "")}` : null;
+
 /** Opening lines of every WhatsApp message from the site, in the page language. */
 export const whatsappIntro = (lang: Lang) => brand.whatsapp.message[lang];
 

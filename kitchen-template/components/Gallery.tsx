@@ -125,7 +125,7 @@ export function Gallery({ photos, dir, labels }: Props) {
                   {p.startHref && (
                     <a
                       href={p.startHref}
-                      className="mt-1 inline-flex min-h-8 items-center gap-1 text-sm font-bold text-accent-ink underline-offset-4 hover:underline"
+                      className="mt-0.5 inline-flex min-h-10 items-center gap-1 text-sm font-bold text-accent-ink underline-offset-4 hover:underline"
                     >
                       {labels.startFrom}
                       <ArrowRight className="size-3.5 shrink-0 rtl:rotate-180" aria-hidden="true" />

@@ -175,8 +175,8 @@ export const catalog: Catalog = {
     { id: "end", label: L("End of wall", "نهاية الجدار") },
   ],
   leds: [
-    { id: "warm", label: L("Warm (3000K)", "دافئ (3000K)"), color: "#FFB46B" },
-    { id: "white", label: L("White (4000K)", "أبيض (4000K)"), color: "#FFD1A3" },
+    { id: "warm", label: L("Warm (3000K)", "دافئ (3000 كلفن)"), color: "#FFB46B" },
+    { id: "white", label: L("White (4000K)", "أبيض (4000 كلفن)"), color: "#FFD1A3" },
     { id: "none", label: L("None", "بدون"), color: null },
   ],
   pendants: [
