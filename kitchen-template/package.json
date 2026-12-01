@@ -1,0 +1,30 @@
+{
+  "name": "kitchen-template",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "node scripts/optimize-images.mjs && next dev",
+    "build": "node scripts/optimize-images.mjs && next build",
+    "typecheck": "tsc --noEmit",
+    "deploy-zip": "node scripts/zip-out.mjs"
+  },
+  "dependencies": {
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "lucide-react": "^1.82.0",
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "sharp": "^0.35.5",
+    "tailwindcss": "^4.3.5",
+    "typescript": "5.9"
+  }
+}

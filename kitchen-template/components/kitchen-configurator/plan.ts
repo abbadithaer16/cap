@@ -1,0 +1,1119 @@
+/**
+ * Turns a KitchenState into geometry. Everything is built procedurally in
+ * centimetres from the real cabinet proportions in `Dimensions`, then merged
+ * into one BufferGeometry per material, so the cabinets, room and appliances
+ * render in about twenty draw calls whatever the design.
+ *
+ * Coordinates (world, cm): x runs along the main wall, y is up, z points out
+ * of the main wall into the room (towards the default camera).
+ *
+ * Each cabinet run is built in its own local frame: u along the run, y up,
+ * v away from the wall (fronts face +v). A run matrix maps it into the world.
+ *
+ * Besides geometry, the plan returns anchor points (world cm) for everything
+ * that is instanced or built elsewhere: pendants, spots, stools, the dining
+ * table, plants and the small props on the worktop.
+ */
+import { BoxGeometry, BufferGeometry, CylinderGeometry, Matrix4, PlaneGeometry, Vector3 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+
+import { ISLAND_DEPTH, ISLAND_OVERHANG, fridgeFit, islandSlot } from "./fit";
+import type { Dimensions, DoorStyleId, FridgeId, HandleTypeId, KitchenState } from "./types";
+
+export type Zone = "upper" | "lower" | "island";
+
+export type MatKey =
+  | "frontUpper"
+  | "frontLower"
+  | "frontIsland"
+  | "carcassUpper"
+  | "carcassLower"
+  | "carcassIsland"
+  | "worktop"
+  | "splash"
+  | "handle"
+  | "gola"
+  | "steel"
+  | "glass"
+  | "basin"
+  | "led"
+  | "ledWash"
+  | "wall"
+  | "ceiling"
+  | "frame"
+  | "sky";
+
+/** Materials whose textures need continuous world-space UVs. */
+const TEXTURED: ReadonlySet<MatKey> = new Set<MatKey>([
+  "frontUpper",
+  "frontLower",
+  "frontIsland",
+  "carcassUpper",
+  "carcassLower",
+  "carcassIsland",
+  "worktop",
+  "splash",
+]);
+
+/** A point in world centimetres plus a rotation about y (radians). */
+export interface Placement {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+}
+
+export interface KitchenAnchors {
+  /** y = bottom of the shade */
+  pendants: Placement[];
+  /** y = ceiling */
+  spots: Placement[];
+  /** Light pools: on the island under the pendants, on worktops under spots */
+  pendantPools: Placement[];
+  spotPools: Placement[];
+  stools: Placement[];
+  table: (Placement & { shape: "round" | "rect" }) | null;
+  chairs: Placement[];
+  floorPlant: Placement | null;
+  herbs: Placement[];
+  /** Pot on top of the wall units; local +z points away from the wall */
+  trailing: Placement | null;
+  coffee: Placement | null;
+  kettle: Placement | null;
+  board: Placement | null;
+  bowl: Placement | null;
+  /** Centre of the LED-lit run, for the night fill light */
+  ledCenter: Placement | null;
+}
+
+export interface KitchenPlan {
+  geometries: Partial<Record<MatKey, BufferGeometry>>;
+  /** Bounding box of the furniture, cm */
+  bounds: { min: [number, number, number]; max: [number, number, number] };
+  /** Floor area of the room, cm */
+  room: { minX: number; maxX: number; maxZ: number };
+  /** Outside point the window light shines from, cm */
+  windowLight: [number, number, number];
+  anchors: KitchenAnchors;
+  islandFits: boolean;
+  fridgePlaced: boolean;
+  /** Main wall length that would fit the chosen fridge, when it does not fit. */
+  fridgeNeededWall: number | null;
+}
+
+export interface BuildOptions {
+  /** Fewer leaves, no trailing plant. */
+  simple?: boolean;
+}
+
+type Side = "start" | "end";
+type CellKind = "module" | "filler" | "corner" | "hob" | "sink" | "hood" | "fridge";
+interface Cell {
+  u0: number;
+  u1: number;
+  kind: CellKind;
+}
+
+interface RunSpec {
+  m: Matrix4;
+  /** rotation of the run about y, radians */
+  angle: number;
+  base: [number, number];
+  wall: [number, number];
+  cornerStart?: boolean;
+  cornerEnd?: boolean;
+  wallAtStart?: boolean;
+  wallAtEnd?: boolean;
+  exposedStart?: boolean;
+  exposedEnd?: boolean;
+  tall?: [number, number];
+  fridge?: { slot: [number, number]; kind: Exclude<FridgeId, "none"> };
+  /** Preferred position along the free part of the run, 0..1 */
+  hob?: number;
+  sink?: number;
+  worktop: [number, number];
+  splash: [number, number];
+  main?: boolean;
+}
+
+/** A worktop cell free for props, in run space. */
+interface FreeCell {
+  run: RunSpec;
+  u0: number;
+  u1: number;
+  next: "sink" | "hob" | null;
+}
+
+const GAP = 0.2; // half of the 4 mm gap between fronts
+const FRONT_T = 1.8; // front thickness
+const PANEL_T = 1.8; // end panel thickness
+const STANDARD_WIDTHS = [50, 45, 40, 30];
+const WINDOW = { width: 110, sill: 95, top: 215 };
+
+const rotY = (angle: number, x: number, z: number) =>
+  new Matrix4().makeRotationY(angle).setPosition(new Vector3(x, 0, z));
+
+const v3 = new Vector3();
+function toWorld(m: Matrix4, u: number, y: number, v: number, angle: number): Placement {
+  v3.set(u, y, v).applyMatrix4(m);
+  return { x: v3.x, y: v3.y, z: v3.z, rotY: angle };
+}
+
+export function buildKitchen(state: KitchenState, dims: Dimensions, options: BuildOptions = {}): KitchenPlan {
+  const b = new Builder(dims, state.door, state.handle);
+  const D = dims.baseDepth;
+  const WD = dims.wallDepth;
+  const M = dims.module;
+  const H = dims.ceiling;
+  const [A, B, C] = state.walls;
+  const runs: RunSpec[] = [];
+
+  const island = state.island ? islandSlot(state, dims) : null;
+  const seated = !!island && state.seating !== "none";
+  const islandFar = island ? island.z0 + ISLAND_DEPTH + (seated ? ISLAND_OVERHANG + 45 : 2) : 0;
+
+  const fit = fridgeFit(state, dims);
+  const fridge = fit.slot && state.fridge !== "none" ? { slot: fit.slot, kind: state.fridge } : undefined;
+
+  if (state.layout === "I") {
+    const tall = !fridge && A >= 260;
+    const end = tall ? A - M : A;
+    runs.push({
+      m: new Matrix4(),
+      angle: 0,
+      base: [0, end],
+      wall: [0, end],
+      exposedStart: true,
+      exposedEnd: true,
+      tall: tall ? [A - M, A] : undefined,
+      fridge,
+      sink: 0.2,
+      hob: 0.8,
+      worktop: [0, end],
+      splash: [0, end],
+      main: true,
+    });
+  } else if (state.layout === "L") {
+    const tall = !fridge && A >= 280;
+    const end = tall ? A - M : A;
+    runs.push({
+      m: new Matrix4(),
+      angle: 0,
+      base: [0, end],
+      wall: [0, end],
+      cornerStart: true,
+      wallAtStart: true,
+      exposedEnd: true,
+      tall: tall ? [A - M, A] : undefined,
+      fridge,
+      hob: 0.5,
+      worktop: [0, end],
+      splash: [0, end],
+      main: true,
+    });
+    runs.push({
+      m: rotY(Math.PI / 2, 0, B),
+      angle: Math.PI / 2,
+      base: [0, B - D],
+      wall: [0, B - WD],
+      exposedStart: true,
+      sink: 0.45,
+      worktop: [0, B - D - 2],
+      splash: [0, B - 1],
+    });
+  } else {
+    const tall = C >= 260;
+    const end = tall ? C - M : C;
+    runs.push({
+      m: new Matrix4(),
+      angle: 0,
+      base: [0, A],
+      wall: [0, A],
+      cornerStart: true,
+      cornerEnd: true,
+      wallAtStart: true,
+      wallAtEnd: true,
+      fridge,
+      sink: 0.5,
+      worktop: [0, A],
+      splash: [0, A],
+      main: true,
+    });
+    runs.push({
+      m: rotY(Math.PI / 2, 0, B),
+      angle: Math.PI / 2,
+      base: [0, B - D],
+      wall: [0, B - WD],
+      exposedStart: true,
+      hob: 0.5,
+      worktop: [0, B - D - 2],
+      splash: [0, B - 1],
+    });
+    runs.push({
+      m: rotY(-Math.PI / 2, A, 0),
+      angle: -Math.PI / 2,
+      base: [D, end],
+      wall: [WD, end],
+      exposedEnd: true,
+      tall: tall ? [C - M, C] : undefined,
+      worktop: [D + 2, end],
+      splash: [1, end],
+    });
+  }
+
+  const anchors: KitchenAnchors = {
+    pendants: [],
+    spots: [],
+    pendantPools: [],
+    spotPools: [],
+    stools: [],
+    table: null,
+    chairs: [],
+    floorPlant: null,
+    herbs: [],
+    trailing: null,
+    coffee: null,
+    kettle: null,
+    board: null,
+    bowl: null,
+    ledCenter: null,
+  };
+  const free: FreeCell[] = [];
+  const wallSpots: { run: RunSpec; u: number }[] = [];
+  const ledRanges: { run: RunSpec; u0: number; u1: number }[] = [];
+
+  for (const run of runs) buildRun(b, run, dims, free, wallSpots, ledRanges);
+  if (island) buildIsland(b, island, dims, seated);
+
+  // LED strips under the wall units and the light they throw on the
+  // backsplash and worktop (additive gradient planes).
+  const top = dims.baseHeight + dims.worktop;
+  const wb = dims.wallBottom;
+  if (state.led !== "none") {
+    for (const r of ledRanges) {
+      b.zone = "upper";
+      b.box(r.run.m, "led", r.u0 + 1, r.u1 - 1, wb - 0.5, wb - 0.1, WD - 7, WD - 5);
+      b.plane(r.run.m, "ledWash", r.u0, r.u1, top + 0.3, wb - 0.6, 1.3, "vertical");
+      b.plane(r.run.m, "ledWash", r.u0, r.u1, 1.3, 44, top + 0.12, "flat");
+    }
+    const main = ledRanges.filter((r) => r.run.main);
+    const pick = main.length ? main : ledRanges;
+    if (pick.length) {
+      const r = pick.reduce((a, c) => (c.u1 - c.u0 > a.u1 - a.u0 ? c : a));
+      anchors.ledCenter = toWorld(r.run.m, (r.u0 + r.u1) / 2, wb - 10, 30, r.run.angle);
+    }
+  }
+
+  // Ceiling spots over the worktops, a few per run.
+  if (state.spots) {
+    for (const run of runs) {
+      const [s, e] = run.base;
+      const len = e - s;
+      const count = Math.max(1, Math.min(3, Math.round(len / 140)));
+      for (let i = 0; i < count; i++) {
+        const u = s + (len * (i + 0.5)) / count;
+        anchors.spots.push(toWorld(run.m, u, H - 0.2, 45, run.angle));
+        anchors.spotPools.push(toWorld(run.m, u, top + 0.14, 38, run.angle));
+      }
+    }
+    anchors.spots = anchors.spots.slice(0, 6);
+    anchors.spotPools = anchors.spotPools.slice(0, 6);
+  }
+
+  // Island: stools, pendants, fruit bowl.
+  if (island) {
+    const L = island.length;
+    const zTopCenter = island.z0 + (seated ? (ISLAND_DEPTH + ISLAND_OVERHANG) / 2 : ISLAND_DEPTH / 2);
+    if (state.pendant !== "none") {
+      for (let i = 0; i < island.pendants; i++) {
+        const x = island.x0 + (L * (i + 0.5)) / island.pendants;
+        anchors.pendants.push({ x, y: top + 78, z: zTopCenter, rotY: 0 });
+        anchors.pendantPools.push({ x, y: top + 0.16, z: zTopCenter, rotY: 0 });
+      }
+    }
+    if (seated) {
+      for (let i = 0; i < island.stools; i++) {
+        const x = island.x0 + (L * (i + 0.5)) / island.stools;
+        anchors.stools.push({ x, y: 0, z: island.z0 + ISLAND_DEPTH + 20, rotY: 0 });
+      }
+    }
+    anchors.bowl = { x: island.x0 + L * 0.5 + (island.pendants === 2 ? 0 : L / 6), y: top, z: zTopCenter, rotY: 0.3 };
+  } else if (state.seating !== "none") {
+    // Dining table in the free floor area.
+    let x: number;
+    let z: number;
+    if (state.layout === "I") {
+      x = A / 2;
+      z = D + 170;
+    } else if (state.layout === "L") {
+      x = Math.max(D + 190, (D + A) / 2 + 20);
+      z = D + 165;
+    } else {
+      const innerW = A - 2 * D;
+      const innerD = Math.min(B, C) - D;
+      x = A / 2;
+      z = innerW >= 260 && innerD >= 260 ? D + innerD / 2 + 10 : Math.max(B, C) + 120;
+    }
+    anchors.table = { x, y: 0, z, rotY: 0, shape: state.table };
+    if (state.table === "rect") {
+      for (const dx of [-35, 35]) {
+        anchors.chairs.push({ x: x + dx, y: 0, z: z - 58, rotY: 0 });
+        anchors.chairs.push({ x: x + dx, y: 0, z: z + 58, rotY: Math.PI });
+      }
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const a = Math.PI + (i * Math.PI * 2) / 3;
+        anchors.chairs.push({ x: x + Math.sin(a) * 62, y: 0, z: z + Math.cos(a) * 62, rotY: a + Math.PI });
+      }
+    }
+    anchors.bowl = { x, y: 76, z, rotY: 0 };
+  }
+
+  // Props on free worktop cells: herbs by the sink, board and kettle by the
+  // hob, coffee machine on another free cell. Never on the sink or hob.
+  const used = new Set<FreeCell>();
+  const take = (pred: (c: FreeCell) => boolean) => {
+    const c = free.find((f) => !used.has(f) && pred(f));
+    if (c) used.add(c);
+    return c;
+  };
+  const herbsCell = state.plants ? take((c) => c.next === "sink" && c.u1 - c.u0 >= 40) : undefined;
+  if (herbsCell) {
+    const count = herbsCell.u1 - herbsCell.u0 >= 55 ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      anchors.herbs.push(toWorld(herbsCell.run.m, herbsCell.u0 + 10 + i * 14, top, 11, herbsCell.run.angle));
+    }
+  }
+  if (state.props) {
+    const hobCells = free.filter((c) => c.next === "hob" && !used.has(c));
+    if (hobCells[0]) {
+      used.add(hobCells[0]);
+      const c = hobCells[0];
+      anchors.board = toWorld(c.run.m, (c.u0 + c.u1) / 2, top, 30, c.run.angle);
+    }
+    if (hobCells[1]) {
+      used.add(hobCells[1]);
+      const c = hobCells[1];
+      anchors.kettle = toWorld(c.run.m, (c.u0 + c.u1) / 2, top, 22, c.run.angle);
+    }
+    const coffee = take((c) => c.u1 - c.u0 >= 40 && c.next === null && !!c.run.main) ?? take((c) => c.u1 - c.u0 >= 40);
+    if (coffee) anchors.coffee = toWorld(coffee.run.m, (coffee.u0 + coffee.u1) / 2, top, 18, coffee.run.angle);
+    if (!anchors.kettle && anchors.board) {
+      const k = take((c) => c.u1 - c.u0 >= 30);
+      if (k) anchors.kettle = toWorld(k.run.m, (k.u0 + k.u1) / 2, top, 22, k.run.angle);
+    }
+    if (!anchors.bowl) {
+      const c = take((f) => f.u1 - f.u0 >= 40);
+      if (c) anchors.bowl = toWorld(c.run.m, (c.u0 + c.u1) / 2, top, 30, c.run.angle);
+    }
+  } else {
+    anchors.bowl = null;
+  }
+  if (!state.props) anchors.bowl = null;
+
+  // Trailing plant on top of the wall units of the main run.
+  if (state.plants && !options.simple) {
+    const spot = wallSpots.find((w) => w.run.main) ?? wallSpots[0];
+    if (spot) {
+      anchors.trailing = toWorld(spot.run.m, spot.u, dims.wallBottom + dims.wallHeight + PANEL_T, 17, spot.run.angle);
+    }
+  }
+
+  // Room: walls (one with a window), ceiling.
+  let maxZ = D + 2;
+  if (state.layout !== "I") maxZ = Math.max(maxZ, B + PANEL_T);
+  if (state.layout === "U") maxZ = Math.max(maxZ, C + PANEL_T);
+  if (island) maxZ = Math.max(maxZ, islandFar);
+  if (anchors.table) maxZ = Math.max(maxZ, anchors.table.z + (anchors.table.shape === "rect" ? 100 : 110));
+  let minX = state.layout === "I" ? -PANEL_T - 1 : 0;
+  let maxX = state.layout === "U" ? A : A + PANEL_T + 1;
+  if (island) {
+    minX = Math.min(minX, island.x0 - 4);
+    maxX = Math.max(maxX, island.x0 + island.length + 4);
+  }
+  if (anchors.table) {
+    minX = Math.min(minX, anchors.table.x - 110);
+    maxX = Math.max(maxX, anchors.table.x + 110);
+  }
+
+  const roomDepth = Math.max(maxZ + 110, state.layout === "I" ? 360 : 0, state.layout === "I" ? 0 : B + 240);
+  let roomMinX: number;
+  let roomMaxX: number;
+  let windowAt: number;
+  if (state.layout === "I") {
+    roomMinX = -110;
+    roomMaxX = A + 150;
+    // Side wall at the start of the run, window in it.
+    b.wall(rotY(0, roomMinX, 0), roomMaxX - roomMinX, H);
+    windowAt = Math.min(roomDepth - 80, 200);
+    b.wall(rotY(Math.PI / 2, roomMinX, roomDepth), roomDepth, H, { center: roomDepth - windowAt });
+    anchors.floorPlant = { x: roomMinX + 50, y: 0, z: 42, rotY: 0.4 };
+  } else {
+    roomMinX = 0;
+    roomMaxX = state.layout === "U" ? A : A + 150;
+    b.wall(rotY(0, 0, 0), roomMaxX, H);
+    windowAt = B + 110;
+    b.wall(rotY(Math.PI / 2, 0, roomDepth), roomDepth, H, { center: roomDepth - windowAt });
+    if (state.layout === "U") {
+      const rightDepth = Math.max(C + 120, maxZ + 110);
+      b.wall(rotY(-Math.PI / 2, A, 0), rightDepth, H);
+      anchors.floorPlant = { x: 42, y: 0, z: B + 42, rotY: 0.4 };
+    } else {
+      anchors.floorPlant = { x: A + 48, y: 0, z: 42, rotY: 0.4 };
+    }
+  }
+  if (!state.plants) anchors.floorPlant = null;
+  b.ceiling(roomMinX, roomMaxX, roomDepth, H);
+  const windowX = state.layout === "I" ? roomMinX : 0;
+
+  if (anchors.floorPlant) {
+    minX = Math.min(minX, anchors.floorPlant.x - 30);
+    maxX = Math.max(maxX, anchors.floorPlant.x + 30);
+  }
+
+  return {
+    geometries: b.merge(),
+    bounds: { min: [minX, 0, 0], max: [maxX, dims.tallHeight, maxZ] },
+    room: { minX: roomMinX, maxX: roomMaxX, maxZ: roomDepth },
+    windowLight: [windowX - 380, 330, windowAt + 120],
+    anchors,
+    islandFits: islandSlot(state, dims) !== null,
+    fridgePlaced: !!fridge,
+    fridgeNeededWall: fit.neededWall,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Runs                                                                 */
+/* ------------------------------------------------------------------ */
+
+/** [s, e] minus the cut ranges. */
+function pieces(s: number, e: number, cuts: [number, number][]): [number, number][] {
+  let out: [number, number][] = [[s, e]];
+  for (const [c0, c1] of cuts) {
+    const next: [number, number][] = [];
+    for (const [a, b] of out) {
+      if (c1 <= a || c0 >= b) {
+        next.push([a, b]);
+        continue;
+      }
+      if (c0 > a) next.push([a, c0]);
+      if (c1 < b) next.push([c1, b]);
+    }
+    out = next;
+  }
+  return out.filter(([a, b]) => b - a > 0.5);
+}
+
+function splitGap(u0: number, u1: number, M: number, fillerAtStart: boolean, out: Cell[]) {
+  const len = u1 - u0;
+  if (len <= 0.5) return;
+  const n = Math.floor(len / M + 1e-6);
+  let rest = len - n * M;
+  const widths: number[] = Array.from({ length: n }, () => M);
+  if (rest >= 30 - 1e-6) {
+    const std = STANDARD_WIDTHS.find((w) => w <= rest + 1e-6) ?? 30;
+    widths.push(std);
+    rest -= std;
+  }
+  if (rest < 1 && widths.length > 0) {
+    widths[widths.length - 1] += rest;
+    rest = 0;
+  }
+  let u = u0;
+  if (fillerAtStart && rest > 0) {
+    out.push({ u0: u, u1: u + rest, kind: "filler" });
+    u += rest;
+  }
+  for (const w of widths) {
+    out.push({ u0: u, u1: u + w, kind: "module" });
+    u += w;
+  }
+  if (!fillerAtStart && rest > 0) out.push({ u0: u, u1: u + rest, kind: "filler" });
+}
+
+/** Fill [s, e] around reserved cells with ~60 cm modules and fillers. */
+function layoutCells(s: number, e: number, reserved: Cell[], M: number, wallAtStart: boolean, wallAtEnd: boolean): Cell[] {
+  const sorted = [...reserved].sort((a, b) => a.u0 - b.u0);
+  const out: Cell[] = [];
+  let cursor = s;
+  let prev: Cell | null = null;
+  const solid = (c: Cell | null) => c?.kind === "corner" || c?.kind === "fridge";
+  for (let i = 0; i <= sorted.length; i++) {
+    const next = sorted[i] ?? null;
+    const gapEnd = next ? next.u0 : e;
+    const startIsWall = (cursor === s && wallAtStart) || solid(prev);
+    const endIsWall = (!next && wallAtEnd) || solid(next);
+    splitGap(cursor, gapEnd, M, startIsWall && !endIsWall, out);
+    if (next) {
+      out.push(next);
+      cursor = next.u1;
+      prev = next;
+    }
+  }
+  return out;
+}
+
+/** Pick a module-aligned slot of width M inside [f0, f1], avoiding `taken`. */
+function pickSlot(f0: number, f1: number, frac: number, M: number, taken: Cell[]): number | null {
+  const count = Math.floor((f1 - f0) / M + 1e-6);
+  if (count < 1) return null;
+  const k = Math.round(frac * (count - 1));
+  for (let d = 0; d < count * 2; d++) {
+    const kk = k + (d % 2 === 0 ? d / 2 : -(d + 1) / 2);
+    if (kk < 0 || kk >= count) continue;
+    const u = f0 + kk * M;
+    const clash = taken.some((t) => u < t.u1 + M * 0.99 && u + M > t.u0 - M * 0.99);
+    if (!clash) return u;
+  }
+  return null;
+}
+
+function buildRun(
+  b: Builder,
+  run: RunSpec,
+  dims: Dimensions,
+  free: FreeCell[],
+  wallSpots: { run: RunSpec; u: number }[],
+  ledRanges: { run: RunSpec; u0: number; u1: number }[],
+) {
+  const M = dims.module;
+  const D = dims.baseDepth;
+  const WD = dims.wallDepth;
+  const [s, e] = run.base;
+  const m = run.m;
+  const fridgeCut: [number, number][] = run.fridge ? [run.fridge.slot] : [];
+  const fridgeAtStart = !!run.fridge && run.fridge.slot[0] <= s + 0.5;
+  const fridgeAtEnd = !!run.fridge && run.fridge.slot[1] >= e - 0.5;
+
+  // Reserved cells on the base run: blind corners, fridge, sink and hob.
+  const reserved: Cell[] = [];
+  if (run.cornerStart) reserved.push({ u0: s, u1: s + D, kind: "corner" });
+  if (run.cornerEnd) reserved.push({ u0: e - D, u1: e, kind: "corner" });
+  if (run.fridge) reserved.push({ u0: run.fridge.slot[0], u1: run.fridge.slot[1], kind: "fridge" });
+  let f0 = run.cornerStart ? s + D : s;
+  let f1 = run.cornerEnd ? e - D : e;
+  if (run.fridge) {
+    if (fridgeAtStart || run.fridge.slot[0] <= f0 + 0.5) f0 = run.fridge.slot[1];
+    else f1 = run.fridge.slot[0];
+  }
+  const appliances: Cell[] = [];
+  if (run.sink !== undefined) {
+    const u = pickSlot(f0, f1, run.sink, M, appliances);
+    if (u !== null) appliances.push({ u0: u, u1: u + M, kind: "sink" });
+  }
+  if (run.hob !== undefined) {
+    const u = pickSlot(f0, f1, run.hob, M, appliances);
+    if (u !== null) appliances.push({ u0: u, u1: u + M, kind: "hob" });
+  }
+  reserved.push(...appliances);
+  const baseCells = layoutCells(s, e, reserved, M, !!run.wallAtStart, !!run.wallAtEnd);
+
+  // Drawer stacks either side of the hob.
+  const hobIndex = baseCells.findIndex((c) => c.kind === "hob");
+  const drawerIdx = new Set<number>();
+  if (hobIndex >= 0) {
+    for (const i of [hobIndex - 1, hobIndex + 1]) {
+      const c = baseCells[i];
+      if (c && c.kind === "module" && c.u1 - c.u0 >= 40) drawerIdx.add(i);
+    }
+  }
+
+  const gola = b.handle === "gola";
+  const baseTop = dims.baseHeight;
+  const doorTop = gola ? baseTop - 7 : baseTop - 0.5;
+  const doorBottom = dims.plinth + 0.5;
+  b.zone = "lower";
+
+  // Carcass, plinth and the gola channel, around the fridge.
+  for (const [a, c] of pieces(s, e, fridgeCut)) {
+    b.box(m, "carcass", a, c, dims.plinth, baseTop, 0, D - FRONT_T);
+    b.box(m, "carcass", a, c, 0, dims.plinth, 0, D - 5);
+    if (gola) b.box(m, "gola", a, c, doorTop + 0.3, baseTop - 0.3, D - FRONT_T, D - FRONT_T + 0.6);
+  }
+
+  baseCells.forEach((c, i) => {
+    const side: Side = i % 2 === 0 ? "end" : "start";
+    if (c.kind === "corner" || c.kind === "fridge") return;
+    if (c.kind === "filler") {
+      b.box(m, "front", c.u0 + GAP, c.u1 - GAP, doorBottom, doorTop, D - FRONT_T, D);
+      return;
+    }
+    if (c.kind === "hob") {
+      buildOvenAndHob(b, m, c, dims, doorBottom, doorTop);
+      return;
+    }
+    if (c.kind === "sink") buildSink(b, m, c, dims);
+    if (drawerIdx.has(i)) b.drawers(m, c.u0, c.u1, doorBottom, doorTop, D, [0.26, 0.34, 0.4]);
+    else b.doors(m, c.u0, c.u1, doorBottom, doorTop, D, side, "base");
+    if (c.kind === "module" && c.u1 - c.u0 >= 30) {
+      const prev = baseCells[i - 1]?.kind;
+      const next = baseCells[i + 1]?.kind;
+      const near = prev === "sink" || next === "sink" ? "sink" : prev === "hob" || next === "hob" ? "hob" : null;
+      free.push({ run, u0: c.u0, u1: c.u1, next: near });
+    }
+  });
+
+  // Worktop and backsplash, around the fridge.
+  const top = dims.baseHeight + dims.worktop;
+  let [w0, w1] = run.worktop;
+  if (run.exposedStart && !fridgeAtStart) w0 -= PANEL_T + 1;
+  if (run.exposedEnd && !run.tall && !fridgeAtEnd) w1 += PANEL_T + 1;
+  for (const [a, c] of pieces(w0, w1, fridgeCut)) b.box(m, "worktop", a, c, baseTop, top, 0, D + 2);
+  for (const [a, c] of pieces(run.splash[0], run.splash[1], fridgeCut)) b.box(m, "splash", a, c, top, dims.wallBottom, 0, 1);
+
+  // End panels on exposed ends.
+  if (run.exposedStart && !fridgeAtStart) b.box(m, "front", s - PANEL_T, s, 0, baseTop, 0, D);
+  if (run.exposedEnd && !run.tall && !fridgeAtEnd) b.box(m, "front", e, e + PANEL_T, 0, baseTop, 0, D);
+
+  // Wall units, aligned with the hob for the hood, and clear of the fridge.
+  b.zone = "upper";
+  const [ws, we] = run.wall;
+  const wallReserved: Cell[] = [];
+  if (run.cornerStart) wallReserved.push({ u0: ws, u1: ws + WD, kind: "corner" });
+  if (run.cornerEnd) wallReserved.push({ u0: we - WD, u1: we, kind: "corner" });
+  const hob = appliances.find((a) => a.kind === "hob");
+  if (hob) wallReserved.push({ u0: hob.u0, u1: hob.u1, kind: "hood" });
+  if (run.fridge) wallReserved.push({ u0: run.fridge.slot[0], u1: run.fridge.slot[1], kind: "fridge" });
+  const wallCells = layoutCells(ws, we, wallReserved, M, !!run.wallAtStart, !!run.wallAtEnd);
+  const wb = dims.wallBottom;
+  const wt = dims.wallBottom + dims.wallHeight;
+
+  let led: [number, number] | null = null;
+  const flushLed = () => {
+    if (led) ledRanges.push({ run, u0: led[0], u1: led[1] });
+    led = null;
+  };
+  wallCells.forEach((c, i) => {
+    const side: Side = i % 2 === 0 ? "end" : "start";
+    if (c.kind === "fridge") {
+      flushLed();
+      return;
+    }
+    if (c.kind === "hood") {
+      flushLed();
+      const hoodTop = wb + 30;
+      b.box(m, "carcass", c.u0, c.u1, hoodTop, wt, 0, WD - FRONT_T);
+      b.flap(m, c.u0, c.u1, hoodTop, wt, WD);
+      b.box(m, "steel", c.u0 + 1, c.u1 - 1, wb + 15, hoodTop, 0, 48);
+      b.box(m, "glass", c.u0 + 3, c.u1 - 3, wb + 16, wb + 18, 48, 48.4);
+      b.box(m, "splash", c.u0, c.u1, wb, wb + 15, 0, 1);
+      return;
+    }
+    b.box(m, "carcass", c.u0, c.u1, wb, wt, 0, WD - FRONT_T);
+    if (c.kind === "corner") {
+      flushLed();
+      return;
+    }
+    led = led ? [led[0], c.u1] : [c.u0, c.u1];
+    const y0 = gola ? wb - 2.5 : wb + 0.2;
+    if (c.kind === "filler") {
+      b.box(m, "front", c.u0 + GAP, c.u1 - GAP, y0, wt - 0.2, WD - FRONT_T, WD);
+      return;
+    }
+    b.doors(m, c.u0, c.u1, y0, wt - 0.2, WD, side, "wall");
+    if (c.u1 - c.u0 >= 45) wallSpots.push({ run, u: (c.u0 + c.u1) / 2 });
+  });
+  flushLed();
+  const wallFridgeStart = !!run.fridge && run.fridge.slot[0] <= ws + 0.5;
+  const wallFridgeEnd = !!run.fridge && run.fridge.slot[1] >= we - 0.5;
+  if (run.exposedStart && !wallFridgeStart) b.box(m, "front", ws - PANEL_T, ws, wb, wt, 0, WD);
+  if (run.exposedEnd && !run.tall && !wallFridgeEnd) b.box(m, "front", we, we + PANEL_T, wb, wt, 0, WD);
+  // Finished top panel over the wall units.
+  const capStart = run.exposedStart && !wallFridgeStart ? ws - PANEL_T : ws;
+  const capEnd = run.exposedEnd && !run.tall && !wallFridgeEnd ? we + PANEL_T : we;
+  for (const [a, c] of pieces(capStart, capEnd, fridgeCut)) b.box(m, "front", a, c, wt, wt + PANEL_T, 0, WD);
+
+  if (run.tall) {
+    b.zone = "lower";
+    buildTall(b, m, run.tall, dims, run.exposedEnd ? "start" : "end", dims.wallBottom);
+  }
+  if (run.fridge) {
+    const handleSide: Side = fridgeAtEnd ? "start" : "end";
+    if (run.fridge.kind === "integrated") {
+      b.zone = "lower";
+      buildTall(b, m, run.fridge.slot, dims, handleSide, 128);
+    } else {
+      buildSteelFridge(b, m, run.fridge.slot, dims);
+    }
+  }
+}
+
+/** Tall unit: pantry, or an integrated fridge with fronts matching the cabinets. */
+function buildTall(b: Builder, m: Matrix4, [t0, t1]: [number, number], dims: Dimensions, side: Side, split: number) {
+  const D = dims.baseDepth;
+  const H = dims.tallHeight;
+  b.box(m, "carcass", t0, t1, 0, dims.plinth, 0, D - 5);
+  b.box(m, "carcass", t0 + PANEL_T, t1 - PANEL_T, dims.plinth, H - PANEL_T, 0, D - FRONT_T);
+  b.box(m, "front", t0, t0 + PANEL_T, 0, H, 0, D);
+  b.box(m, "front", t1 - PANEL_T, t1, 0, H, 0, D);
+  b.box(m, "front", t0 + PANEL_T, t1 - PANEL_T, H - PANEL_T, H, 0, D - FRONT_T);
+  const u0 = t0 + PANEL_T;
+  const u1 = t1 - PANEL_T;
+  b.front(m, u0 + GAP, u1 - GAP, dims.plinth + 0.5, split - 0.2, D);
+  b.front(m, u0 + GAP, u1 - GAP, split + 0.2, H - PANEL_T - 0.2, D);
+  if (b.handle !== "gola") {
+    const hu = side === "end" ? u1 - 4 : u0 + 4;
+    b.handleAt(m, hu, split - 0.2 - 6 - 15, D, "y", 30);
+    b.handleAt(m, hu, split + 0.2 + 6 + 10, D, "y", 20);
+  }
+}
+
+/** Side-by-side stainless fridge (90 x 180) in a housing with a bridge unit above. */
+function buildSteelFridge(b: Builder, m: Matrix4, [a, c]: [number, number], dims: Dimensions) {
+  const D = dims.baseDepth;
+  const wt = dims.wallBottom + dims.wallHeight;
+  b.zone = "lower";
+  b.box(m, "front", a, a + PANEL_T, 0, wt + PANEL_T, 0, D + 2);
+  b.box(m, "front", c - PANEL_T, c, 0, wt + PANEL_T, 0, D + 2);
+  b.zone = "upper";
+  const bridge0 = 186;
+  b.box(m, "carcass", a + PANEL_T, c - PANEL_T, bridge0, wt, 0, D - FRONT_T);
+  b.flap(m, a + PANEL_T, c - PANEL_T, bridge0, wt, D);
+  b.box(m, "front", a + PANEL_T, c - PANEL_T, wt, wt + PANEL_T, 0, D + 2);
+
+  const f0 = a + PANEL_T + 0.6;
+  const f1 = c - PANEL_T - 0.6;
+  const mid = (f0 + f1) / 2;
+  b.box(m, "glass", f0 + 1, f1 - 1, 0, 2, 2, D - 2);
+  b.box(m, "steel", f0, f1, 2, 180, 1, D - 0.5);
+  b.box(m, "steel", f0, mid - 0.25, 2.3, 179.6, D - 0.5, D + 3.5);
+  b.box(m, "steel", mid + 0.25, f1, 2.3, 179.6, D - 0.5, D + 3.5);
+  // Water / ice dispenser on the freezer door.
+  b.box(m, "glass", f0 + 10, f0 + 27, 104, 134, D + 3.5, D + 3.9);
+  // Long vertical handles either side of the split.
+  for (const hu of [mid - 4, mid + 4]) {
+    b.cyl(m, "steel", "y", [hu, 112, D + 7.2], 1, 100, 12);
+    for (const dy of [-46, 46]) b.cyl(m, "steel", "v", [hu, 112 + dy, D + 5.3], 0.7, 3.8, 8);
+  }
+}
+
+function buildOvenAndHob(b: Builder, m: Matrix4, c: Cell, dims: Dimensions, doorBottom: number, doorTop: number) {
+  const D = dims.baseDepth;
+  const ovenBottom = doorBottom + 17.5;
+  b.drawers(m, c.u0, c.u1, doorBottom, ovenBottom - 0.4, D, [1]);
+  // Built-in oven: brushed steel frame, black glass door, control strip, bar handle
+  b.box(m, "steel", c.u0 + GAP, c.u1 - GAP, ovenBottom, doorTop, D - FRONT_T, D - 0.2);
+  b.box(m, "glass", c.u0 + 2.5, c.u1 - 2.5, ovenBottom + 2, doorTop - 13, D - 0.2, D + 0.6);
+  b.box(m, "glass", c.u0 + 2.5, c.u1 - 2.5, doorTop - 8, doorTop - 2.5, D - 0.2, D + 0.3);
+  const cu = (c.u0 + c.u1) / 2;
+  b.cyl(m, "steel", "u", [cu, doorTop - 10.5, D + 2.6], 0.7, c.u1 - c.u0 - 14);
+  for (const du of [-(c.u1 - c.u0 - 16) / 2, (c.u1 - c.u0 - 16) / 2]) {
+    b.cyl(m, "steel", "v", [cu + du, doorTop - 10.5, D + 1.2], 0.45, 2.8);
+  }
+  // Hob on the worktop: black glass with four gas burners
+  const top = dims.baseHeight + dims.worktop;
+  b.box(m, "glass", c.u0 + 4, c.u1 - 4, top, top + 0.6, 6, D - 4);
+  for (const du of [-12, 12]) {
+    for (const v of [18, 42]) {
+      b.cyl(m, "gola", "y", [cu + du, top + 0.8, v], 5.5, 0.4, 20);
+      b.cyl(m, "steel", "y", [cu + du, top + 1.2, v], 3, 0.8, 16);
+    }
+  }
+}
+
+function buildSink(b: Builder, m: Matrix4, c: Cell, dims: Dimensions) {
+  const top = dims.baseHeight + dims.worktop;
+  const cu = (c.u0 + c.u1) / 2;
+  b.box(m, "steel", c.u0 + 5, c.u1 - 5, top, top + 0.3, 9, 52);
+  b.box(m, "basin", c.u0 + 8, c.u1 - 8, top + 0.3, top + 0.45, 12, 49);
+  b.cyl(m, "steel", "y", [cu, top + 16, 6], 1.4, 32, 16);
+  b.cyl(m, "steel", "v", [cu, top + 31, 6 + 9], 1.1, 18, 16);
+}
+
+function buildIsland(b: Builder, island: { n: number; x0: number; z0: number; length: number }, dims: Dimensions, seated: boolean) {
+  const L = island.length;
+  const Dp = ISLAND_DEPTH;
+  // With seating, the fronts face the kitchen and the overhang faces the room.
+  const m = seated ? rotY(Math.PI, island.x0 + L, island.z0 + Dp) : new Matrix4().setPosition(new Vector3(island.x0, 0, island.z0));
+  const M = dims.module;
+  const baseTop = dims.baseHeight;
+  const gola = b.handle === "gola";
+  const doorTop = gola ? baseTop - 7 : baseTop - 0.5;
+  const doorBottom = dims.plinth + 0.5;
+  b.zone = "island";
+
+  b.box(m, "carcass", 0, L, dims.plinth, baseTop, PANEL_T, Dp - FRONT_T);
+  b.box(m, "carcass", 0, L, 0, dims.plinth, PANEL_T, Dp - 5);
+  b.box(m, "front", 0, L, 0, baseTop, 0, PANEL_T);
+  b.box(m, "front", -PANEL_T, 0, 0, baseTop, 0, Dp);
+  b.box(m, "front", L, L + PANEL_T, 0, baseTop, 0, Dp);
+  if (gola) b.box(m, "gola", 0, L, doorTop + 0.3, baseTop - 0.3, Dp - FRONT_T, Dp - FRONT_T + 0.6);
+
+  for (let i = 0; i < island.n; i++) {
+    const u0 = i * M;
+    const u1 = u0 + M;
+    const inner = i > 0 && i < island.n - 1;
+    const drawers = island.n === 2 ? i === 1 : inner;
+    if (drawers) b.drawers(m, u0, u1, doorBottom, doorTop, Dp, [0.26, 0.34, 0.4]);
+    else b.doors(m, u0, u1, doorBottom, doorTop, Dp, i === 0 ? "end" : "start", "base");
+  }
+  const top = baseTop + dims.worktop;
+  b.box(m, "worktop", -PANEL_T - 2, L + PANEL_T + 2, baseTop, top, seated ? -ISLAND_OVERHANG : -2, Dp + 2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Builder                                                              */
+/* ------------------------------------------------------------------ */
+
+type ZonedKey = "front" | "carcass";
+const ZONE_KEYS: Record<Zone, Record<ZonedKey, MatKey>> = {
+  upper: { front: "frontUpper", carcass: "carcassUpper" },
+  lower: { front: "frontLower", carcass: "carcassLower" },
+  island: { front: "frontIsland", carcass: "carcassIsland" },
+};
+
+class Builder {
+  private parts = new Map<MatKey, BufferGeometry[]>();
+  zone: Zone = "lower";
+
+  constructor(
+    readonly dims: Dimensions,
+    readonly door: DoorStyleId,
+    readonly handle: HandleTypeId,
+  ) {}
+
+  private resolve(key: MatKey | ZonedKey): MatKey {
+    return key === "front" || key === "carcass" ? ZONE_KEYS[this.zone][key] : key;
+  }
+
+  private push(key: MatKey, g: BufferGeometry) {
+    if (TEXTURED.has(key)) worldUV(g);
+    const list = this.parts.get(key);
+    if (list) list.push(g);
+    else this.parts.set(key, [g]);
+  }
+
+  /** Axis-aligned box in run space, given by its extents. */
+  box(m: Matrix4, key: MatKey | ZonedKey, u0: number, u1: number, y0: number, y1: number, v0: number, v1: number) {
+    const w = u1 - u0;
+    const h = y1 - y0;
+    const d = v1 - v0;
+    if (w <= 0.01 || h <= 0.01 || d <= 0.01) return;
+    const g = new BoxGeometry(w, h, d);
+    g.translate(u0 + w / 2, y0 + h / 2, v0 + d / 2);
+    g.applyMatrix4(m);
+    this.push(this.resolve(key), g);
+  }
+
+  /**
+   * Gradient plane with 0..1 UVs. "vertical": facing +v at depth `c`, spanning
+   * u0..u1 and a..b in height, v = 1 at the top. "flat": lying at height `c`,
+   * spanning u0..u1 and a..b in depth, v = 1 at the wall side.
+   */
+  plane(m: Matrix4, key: MatKey, u0: number, u1: number, a: number, b: number, c: number, kind: "vertical" | "flat") {
+    const w = u1 - u0;
+    const h = b - a;
+    if (w <= 0.5 || h <= 0.5) return;
+    const g = new PlaneGeometry(w, h);
+    if (kind === "vertical") g.translate(u0 + w / 2, a + h / 2, c);
+    else {
+      g.rotateX(-Math.PI / 2);
+      g.translate(u0 + w / 2, c, a + h / 2);
+    }
+    g.applyMatrix4(m);
+    this.push(key, g);
+  }
+
+  cyl(m: Matrix4, key: MatKey, axis: "u" | "y" | "v", [u, y, v]: [number, number, number], radius: number, length: number, segments = 10) {
+    const g = new CylinderGeometry(radius, radius, length, segments);
+    if (axis === "u") g.rotateZ(Math.PI / 2);
+    if (axis === "v") g.rotateX(Math.PI / 2);
+    g.translate(u, y, v);
+    g.applyMatrix4(m);
+    this.push(key, g);
+  }
+
+  /**
+   * A room wall: a plane in the frame `m` (local x along the wall, facing
+   * +z into the room), optionally with a window opening, its reveal, an
+   * aluminium frame and a bright sky panel outside.
+   */
+  wall(m: Matrix4, length: number, height: number, window?: { center: number }) {
+    const add = (x0: number, x1: number, y0: number, y1: number) => {
+      if (x1 - x0 < 0.5 || y1 - y0 < 0.5) return;
+      const g = new PlaneGeometry(x1 - x0, y1 - y0);
+      g.translate((x0 + x1) / 2, (y0 + y1) / 2, 0);
+      g.applyMatrix4(m);
+      this.push("wall", g);
+    };
+    if (!window) {
+      add(0, length, 0, height);
+      return;
+    }
+    const h0 = window.center - WINDOW.width / 2;
+    const h1 = window.center + WINDOW.width / 2;
+    const { sill, top } = WINDOW;
+    add(0, h0, 0, height);
+    add(h1, length, 0, height);
+    add(h0, h1, 0, sill);
+    add(h0, h1, top, height);
+    // Reveal (15 cm deep), frame and sky.
+    const depth = 15;
+    this.box(m, "wall", h0 - 1, h0, sill, top, -depth, 0);
+    this.box(m, "wall", h1, h1 + 1, sill, top, -depth, 0);
+    this.box(m, "wall", h0, h1, sill - 1, sill, -depth, 0);
+    this.box(m, "wall", h0, h1, top, top + 1, -depth, 0);
+    const f = 4.5;
+    this.box(m, "frame", h0, h0 + f, sill, top, -9, -5);
+    this.box(m, "frame", h1 - f, h1, sill, top, -9, -5);
+    this.box(m, "frame", h0, h1, sill, sill + f, -9, -5);
+    this.box(m, "frame", h0, h1, top - f, top, -9, -5);
+    this.box(m, "frame", window.center - 2, window.center + 2, sill, top, -9, -5);
+    this.box(m, "frame", h0 - 3, h1 + 3, sill - 3, sill, -2, 5);
+    // Just behind the opening, so it never shows over the top of the wall.
+    const sky = new PlaneGeometry(WINDOW.width + 24, top - sill + 24);
+    sky.translate(window.center, (sill + top) / 2, -20);
+    sky.applyMatrix4(m);
+    this.push("sky", sky);
+  }
+
+  ceiling(x0: number, x1: number, depth: number, height: number) {
+    const g = new PlaneGeometry(x1 - x0, depth);
+    g.rotateX(Math.PI / 2);
+    g.translate((x0 + x1) / 2, height, depth / 2);
+    this.push("ceiling", g);
+  }
+
+  /** One door or drawer front (flat or shaker) whose face sits at v = face. */
+  front(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number) {
+    const back = face - FRONT_T;
+    if (this.door === "flat") {
+      this.box(m, "front", u0, u1, y0, y1, back, face);
+      return;
+    }
+    // Shaker: 6 cm frame (narrower on short drawer fronts) around a recessed panel.
+    const f = Math.min(this.dims.shakerFrame, 0.24 * Math.min(u1 - u0, y1 - y0));
+    this.box(m, "front", u0, u0 + f, y0, y1, back, face);
+    this.box(m, "front", u1 - f, u1, y0, y1, back, face);
+    this.box(m, "front", u0 + f, u1 - f, y0, y0 + f, back, face);
+    this.box(m, "front", u0 + f, u1 - f, y1 - f, y1, back, face);
+    this.box(m, "front", u0 + f, u1 - f, y0 + f, y1 - f, back, face - 0.8);
+  }
+
+  /** Door(s) for one module. Modules of 80 cm and more get a pair. */
+  doors(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number, side: Side, zone: "base" | "wall") {
+    const w = u1 - u0;
+    const leaves: { a: number; b: number; side: Side }[] =
+      w >= 80
+        ? [
+            { a: u0, b: u0 + w / 2, side: "end" },
+            { a: u0 + w / 2, b: u1, side: "start" },
+          ]
+        : [{ a: u0, b: u1, side }];
+    for (const leaf of leaves) {
+      const a = leaf.a + GAP;
+      const c = leaf.b - GAP;
+      this.front(m, a, c, y0, y1, face);
+      if (this.handle === "gola") continue;
+      const hu = leaf.side === "end" ? c - 4 : a + 4;
+      if (this.handle === "knob") {
+        this.knobAt(m, hu, zone === "base" ? y1 - 6 : y0 + 6, face);
+      } else {
+        const len = 16;
+        this.handleAt(m, hu, zone === "base" ? y1 - 5 - len / 2 : y0 + 5 + len / 2, face, "y", len);
+      }
+    }
+  }
+
+  /** A stack of drawers; `parts` are height fractions from the top. */
+  drawers(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number, parts: number[]) {
+    const a = u0 + GAP;
+    const c = u1 - GAP;
+    const total = y1 - y0;
+    let top = y1;
+    for (const p of parts) {
+      const h = total * p;
+      const bottom = Math.max(y0, top - h);
+      this.front(m, a, c, bottom + GAP, top - GAP, face);
+      if (this.handle !== "gola") {
+        const yc = top - GAP - Math.min(5, (top - bottom) / 2);
+        if (this.handle === "knob") this.knobAt(m, (a + c) / 2, yc, face);
+        else this.handleAt(m, (a + c) / 2, yc, face, "u", Math.min(32, Math.max(12, (c - a) * 0.45)));
+      }
+      top = bottom;
+    }
+  }
+
+  /** Lift-up front (above the hood or the fridge), handle along the bottom edge. */
+  flap(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number) {
+    const a = u0 + GAP;
+    const c = u1 - GAP;
+    const bottom = this.handle === "gola" ? y0 - 2.5 : y0 + 0.2;
+    this.front(m, a, c, bottom, y1 - 0.2, face);
+    if (this.handle === "bar") this.handleAt(m, (a + c) / 2, y0 + 4, face, "u", 24);
+    if (this.handle === "knob") this.knobAt(m, (a + c) / 2, y0 + 5, face);
+  }
+
+  /** Bar handle centred at (u, y) on a front whose face is at v = face. */
+  handleAt(m: Matrix4, u: number, y: number, face: number, axis: "u" | "y", length: number) {
+    if (this.handle === "knob") {
+      this.knobAt(m, u, y, face);
+      return;
+    }
+    const out = face + 2.6;
+    this.cyl(m, "handle", axis, [u, y, out], 0.55, length, 10);
+    const inset = length / 2 - 1.5;
+    for (const s of [-inset, inset]) {
+      const p: [number, number, number] = axis === "y" ? [u, y + s, face + 1.3] : [u + s, y, face + 1.3];
+      this.cyl(m, "handle", "v", p, 0.4, 2.6, 8);
+    }
+  }
+
+  knobAt(m: Matrix4, u: number, y: number, face: number) {
+    this.cyl(m, "handle", "v", [u, y, face + 1], 0.8, 2, 12);
+    this.cyl(m, "handle", "v", [u, y, face + 2.4], 1.5, 0.9, 16);
+  }
+
+  merge(): Partial<Record<MatKey, BufferGeometry>> {
+    const out: Partial<Record<MatKey, BufferGeometry>> = {};
+    for (const [key, list] of this.parts) {
+      const merged = mergeGeometries(list, false);
+      for (const g of list) g.dispose();
+      if (!merged) continue;
+      merged.clearGroups();
+      merged.computeBoundingSphere();
+      out[key] = merged;
+    }
+    return out;
+  }
+}
+
+const _size = new Vector3();
+
+/**
+ * World-space UVs in centimetres, so wood grain and marble veins run
+ * continuously across neighbouring doors and worktops. For each face the
+ * texture's v axis follows the longer side of the piece: grain runs up a
+ * door, along a worktop, and along each rail and stile of a shaker frame.
+ */
+function worldUV(g: BufferGeometry) {
+  g.computeBoundingBox();
+  g.boundingBox!.getSize(_size);
+  const pos = g.attributes.position;
+  const nor = g.attributes.normal;
+  const uv = g.attributes.uv;
+  const ext = [_size.x, _size.y, _size.z];
+  for (let i = 0; i < pos.count; i++) {
+    const nx = Math.abs(nor.getX(i));
+    const ny = Math.abs(nor.getY(i));
+    const nz = Math.abs(nor.getZ(i));
+    let p: number;
+    let q: number;
+    if (nx >= ny && nx >= nz) {
+      p = 1;
+      q = 2;
+    } else if (ny >= nz) {
+      p = 0;
+      q = 2;
+    } else {
+      p = 0;
+      q = 1;
+    }
+    const vAxis = ext[p] >= ext[q] ? p : q;
+    const uAxis = vAxis === p ? q : p;
+    const coord = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+    uv.setXY(i, coord[uAxis], coord[vAxis]);
+  }
+  uv.needsUpdate = true;
+}

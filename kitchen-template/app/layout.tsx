@@ -1,0 +1,103 @@
+import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
+import type { CSSProperties } from "react";
+
+import brand from "@/brand.config";
+import { DEFAULT_LANG, PREFIXED_LANGS, dirOf } from "@/lib/site";
+
+import "./globals.css";
+
+// All fonts are self-hosted files in app/fonts (OFL licences next to them).
+// Only Manrope is preloaded; the others load when a page uses them.
+const manrope = localFont({
+  src: [
+    { path: "./fonts/manrope-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/manrope-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
+  variable: "--font-manrope",
+  display: "swap",
+  fallback: ["Segoe UI", "system-ui", "sans-serif"],
+});
+
+const almarai = localFont({
+  src: [
+    { path: "./fonts/almarai-arabic-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/almarai-arabic-700-normal.woff2", weight: "700", style: "normal" },
+  ],
+  variable: "--font-almarai",
+  display: "swap",
+  preload: false,
+  fallback: ["Segoe UI", "Tahoma", "sans-serif"],
+});
+
+// Noto Kufi Arabic for Arabic headings: a 14 KB subset at weight 700 (scripts/make-kufi-subset.sh).
+const kufi = localFont({
+  src: "./fonts/noto-kufi-arabic-700.woff2",
+  weight: "700",
+  style: "normal",
+  variable: "--font-kufi",
+  display: "swap",
+  preload: false,
+  fallback: ["Segoe UI", "Tahoma", "sans-serif"],
+});
+
+// Brand name as text, used only while a brand has no logo file.
+const cormorant = localFont({
+  src: "./fonts/cormorant-garamond-latin-600-normal.woff2",
+  weight: "600",
+  style: "normal",
+  variable: "--font-cormorant",
+  display: "swap",
+  preload: false,
+  fallback: ["Georgia", "serif"],
+});
+
+export const metadata: Metadata = {
+  ...(brand.siteUrl ? { metadataBase: new URL(brand.siteUrl) } : {}),
+  applicationName: brand.name[DEFAULT_LANG],
+  // Demo: <meta name="robots" content="noindex, nofollow"> on every page.
+  robots: brand.demo ? { index: false, follow: false } : undefined,
+  icons: brand.icon
+    ? { icon: [{ url: brand.icon, type: "image/png", sizes: "512x512" }], apple: [{ url: brand.icon, sizes: "512x512" }] }
+    : undefined,
+  formatDetection: { telephone: false },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: brand.colors.dark,
+};
+
+/**
+ * The static HTML of /ar/… pages is built with this same layout, so <html>
+ * gets the right lang/dir from the URL before the first paint. The page
+ * content itself sits in <div class="lang-root" lang dir>, correct without JS.
+ */
+const langScript = `(function(){var m=location.pathname.match(/^\\/(${PREFIXED_LANGS.join("|")})(\\/|$)/);if(m){var d=document.documentElement;d.lang=m[1];d.dir=m[1]==="ar"?"rtl":"ltr";}})();`;
+
+const brandColors = {
+  "--brand-accent": brand.colors.accent,
+  "--brand-accent-hover": brand.colors.accentHover,
+  "--brand-dark": brand.colors.dark,
+  "--brand-light": brand.colors.light,
+  "--brand-ink": brand.colors.ink,
+} as CSSProperties;
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html
+      lang={DEFAULT_LANG}
+      dir={dirOf(DEFAULT_LANG)}
+      style={brandColors}
+      className={`${manrope.variable} ${almarai.variable} ${kufi.variable} ${cormorant.variable}`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: langScript }} />
+      </head>
+      <body className="min-h-dvh bg-page text-ink antialiased">{children}</body>
+    </html>
+  );
+}

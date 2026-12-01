@@ -1,0 +1,845 @@
+"use client";
+
+/**
+ * The 3D view. Loaded only on the client through next/dynamic, so three.js
+ * never ships in the first page load.
+ *
+ * Rendering is on demand (frameloop="demand"): a frame is drawn only when the
+ * design, the camera, the night-mode fade or the canvas size changes, so an
+ * idle configurator costs nothing on a phone.
+ *
+ * Lighting: ACES filmic tone mapping, a procedural environment made of
+ * Lightformer panels (no HDR download), a hemisphere fill and one "window"
+ * directional light (soft shadows on desktop only). Night mode fades the day
+ * light down and the LEDs, pendants and spots up. The light count never
+ * changes, so toggling options never recompiles shaders.
+ */
+import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
+import {
+  ACESFilmicToneMapping,
+  AdditiveBlending,
+  Color,
+  DirectionalLight,
+  DoubleSide,
+  Fog,
+  HemisphereLight,
+  InstancedMesh,
+  Matrix4,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  Object3D,
+  PerspectiveCamera,
+  PointLight,
+  Vector3,
+} from "three";
+import type { BufferGeometry, Material } from "three";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+
+import { findColor, resolveDimensions } from "./defaults";
+import {
+  buildPlants,
+  buildProps,
+  chairGeometry,
+  cordGeometry,
+  leafGeometry,
+  pendantGeometry,
+  placeMatrix,
+  poolGeometry,
+  spotGeometry,
+  stoolGeometry,
+  tableGeometry,
+} from "./extras";
+import {
+  cabinetMaterials,
+  disposeLater,
+  handleMaterial,
+  ledMaterials,
+  staticMaterials,
+  surfaceMaterials,
+  wallMaterial,
+} from "./materials";
+import { buildKitchen } from "./plan";
+import type { KitchenAnchors, KitchenPlan, MatKey, Placement } from "./plan";
+import { floorTexture, rampTexture, woodTexture } from "./textures";
+import type { KitchenConfiguratorConfig, KitchenState, LayoutId } from "./types";
+
+export interface KitchenCanvasHandle {
+  /** Renders the current view at up to 2x and returns it on a 2D canvas. */
+  snapshot: () => HTMLCanvasElement | null;
+  resetView: () => void;
+}
+
+export interface KitchenCanvasProps {
+  state: KitchenState;
+  config: KitchenConfiguratorConfig;
+  /** "preview": fixed height, horizontal drag only, no zoom, page keeps scrolling. */
+  mode?: "full" | "preview";
+  /** "low": no shadows, simpler plants, DPR capped at 1.25. */
+  quality?: "high" | "low";
+  /** Phones and tablets: shadows off (ContactShadows stay). */
+  mobile?: boolean;
+  reducedMotion?: boolean;
+  /** One slow camera glide on first load. */
+  intro?: boolean;
+  onReady?: () => void;
+  /** Called once if the first two seconds run below 30 fps. */
+  onWeak?: () => void;
+  handleRef?: RefObject<KitchenCanvasHandle | null>;
+}
+
+const DAY_BG = new Color("#e9e6e0");
+const NIGHT_BG = new Color("#15171b");
+const DAY_SKY = new Color("#f4f7fb");
+const NIGHT_SKY = new Color("#1b2333");
+const WARM = new Color("#ffcf96");
+const UP = new Vector3(0, 1, 0);
+const SHADOWS_OFF = { enabled: false };
+
+interface View {
+  az: number;
+  polar: number;
+  azRange: [number, number];
+}
+
+const VIEWS: Record<LayoutId, View> = {
+  I: { az: 0.22, polar: 1.12, azRange: [-1.05, 1.05] },
+  L: { az: 0.5, polar: 1.08, azRange: [-0.3, 1.35] },
+  U: { az: 0.12, polar: 1.02, azRange: [-0.85, 0.85] },
+};
+
+export default function KitchenCanvas(props: KitchenCanvasProps) {
+  const { mode = "full", quality = "high", mobile = false } = props;
+  const shadows = quality === "high" && !mobile;
+  return (
+    <Canvas
+      frameloop="demand"
+      shadows={shadows ? "percentage" : SHADOWS_OFF}
+      dpr={quality === "low" ? [1, 1.25] : [1, 1.5]}
+      gl={{ antialias: true, preserveDrawingBuffer: mode === "full", powerPreference: "default" }}
+      camera={{ fov: mode === "preview" ? 30 : 36, near: 0.1, far: 80, position: [4, 3, 7] }}
+      onCreated={({ gl }) => {
+        gl.toneMapping = ACESFilmicToneMapping;
+        gl.toneMappingExposure = 0.92;
+      }}
+    >
+      <Scene {...props} mode={mode} quality={quality} shadows={shadows} />
+    </Canvas>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+interface NightTargets {
+  hemi: HemisphereLight | null;
+  sun: DirectionalLight | null;
+  ledLight: PointLight | null;
+  pendantLight: PointLight | null;
+  spotLight: PointLight | null;
+}
+
+function Scene({
+  state,
+  config,
+  mode = "full",
+  quality = "high",
+  shadows,
+  reducedMotion,
+  intro,
+  onReady,
+  onWeak,
+  handleRef,
+}: KitchenCanvasProps & { shadows: boolean }) {
+  const invalidate = useThree((s) => s.invalidate);
+  const scene = useThree((s) => s.scene);
+  const dims = useMemo(() => resolveDimensions(config), [config]);
+  const simple = quality === "low";
+  const [w0, w1, w2] = state.walls;
+
+  // Geometry depends only on what changes the build; colours never rebuild it.
+  const plan = useMemo(
+    () => buildKitchen({ ...state, walls: [w0, w1, w2] }, dims, { simple }),
+    [
+      state.layout, w0, w1, w2, state.island, state.door, state.handle, state.fridge, state.fridgePosition,
+      state.led === "none", state.spots, state.pendant === "none", state.seating, state.table, state.plants, state.props,
+      dims, simple,
+    ],
+  );
+  useEffect(() => {
+    invalidate();
+    return () => disposeLater(Object.values(plan.geometries));
+  }, [plan, invalidate]);
+
+  /* Materials, in small groups so a change only replaces what it affects. */
+  const { colors, paint } = state;
+  const upper = useMemo(() => cabinetMaterials(findColor(config, colors.upper), paint), [config, colors.upper, paint]);
+  const lower = useMemo(() => cabinetMaterials(findColor(config, colors.lower), paint), [config, colors.lower, paint]);
+  const islandM = useMemo(() => cabinetMaterials(findColor(config, colors.island), paint), [config, colors.island, paint]);
+  const worktopOpt = config.worktops.find((w) => w.id === state.worktop) ?? config.worktops[0];
+  const splashOpt = config.backsplashes.find((b) => b.id === state.backsplash) ?? config.backsplashes[0];
+  const surfaces = useMemo(
+    () => surfaceMaterials(worktopOpt, splashOpt, findColor(config, colors.lower)),
+    [worktopOpt, splashOpt, config, colors.lower],
+  );
+  const handleOpt = config.handleColors.find((h) => h.id === state.handleColor);
+  const handle = useMemo(() => handleMaterial(handleOpt), [handleOpt]);
+  const ledOpt = config.leds.find((l) => l.id === state.led);
+  const leds = useMemo(() => ledMaterials(ledOpt?.color ?? null), [ledOpt]);
+  const wallPaint = config.wallPaints.find((w) => w.id === state.wallPaint)?.color ?? "#EEEBE5";
+  const wall = useMemo(() => wallMaterial(wallPaint), [wallPaint]);
+  const statics = useMemo(() => staticMaterials(), []);
+
+  useEffect(() => () => disposeLater([upper.front, upper.carcass]), [upper]);
+  useEffect(() => () => disposeLater([lower.front, lower.carcass]), [lower]);
+  useEffect(() => () => disposeLater([islandM.front, islandM.carcass]), [islandM]);
+  useEffect(() => () => disposeLater(Object.values(surfaces)), [surfaces]);
+  useEffect(() => () => disposeLater([handle]), [handle]);
+  useEffect(() => () => disposeLater(Object.values(leds)), [leds]);
+  useEffect(() => () => disposeLater([wall]), [wall]);
+  useEffect(() => () => disposeLater(Object.values(statics)), [statics]);
+
+  const materials: Record<MatKey, Material> = {
+    frontUpper: upper.front,
+    carcassUpper: upper.carcass,
+    frontLower: lower.front,
+    carcassLower: lower.carcass,
+    frontIsland: islandM.front,
+    carcassIsland: islandM.carcass,
+    ...surfaces,
+    handle,
+    ...leds,
+    wall,
+    ...statics,
+  };
+
+  // Furniture bounds in metres, keyed by value so a colour change never moves the camera.
+  const boundsKey = [...plan.bounds.min, ...plan.bounds.max].join(",");
+  const [min, max] = useMemo(() => {
+    const n = boundsKey.split(",").map(Number);
+    return [new Vector3(n[0], n[1], n[2]).multiplyScalar(0.01), new Vector3(n[3], n[4], n[5]).multiplyScalar(0.01)];
+  }, [boundsKey]);
+  const cx = (min.x + max.x) / 2;
+  const cz = (min.z + max.z) / 2;
+  const span = Math.max(max.x - min.x, max.z - min.z) / 2 + 1.4;
+
+  /* Lights and night mode. */
+  const lights = useRef<NightTargets>({ hemi: null, sun: null, ledLight: null, pendantLight: null, spotLight: null });
+  const lightTarget = useMemo(() => new Object3D(), []);
+  const glowMat = useMemo(() => new MeshBasicMaterial({ color: WARM, toneMapped: false }), []);
+  const spotMat = useMemo(() => new MeshBasicMaterial({ color: "#fff4e2", toneMapped: false }), []);
+  const poolMat = useMemo(
+    () =>
+      new MeshBasicMaterial({
+        map: rampTexture("radial"),
+        color: WARM,
+        transparent: true,
+        opacity: 0,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const spotPoolMat = useMemo(() => poolMat.clone(), [poolMat]);
+  useEffect(
+    () => () => disposeLater([glowMat, spotMat, poolMat, spotPoolMat]),
+    [glowMat, spotMat, poolMat, spotPoolMat],
+  );
+  useLayoutEffect(() => {
+    scene.fog = new Fog(DAY_BG.clone(), 16, 34);
+    scene.background = DAY_BG.clone();
+  }, [scene]);
+
+  const night = useRef(state.night ? 1 : 0);
+  const hasLed = state.led !== "none";
+  const hasPendants = plan.anchors.pendants.length > 0;
+  const hasSpots = plan.anchors.spots.length > 0;
+
+  const applyNight = useCallback(
+    (t: number) => {
+      const L = lights.current;
+      const mix = (a: number, b: number) => a + (b - a) * t;
+      if (L.hemi) L.hemi.intensity = mix(0.8, 0.1);
+      if (L.sun) L.sun.intensity = mix(2.3, 0.05);
+      if (L.ledLight) L.ledLight.intensity = hasLed ? mix(0, 9) : 0;
+      if (L.pendantLight) L.pendantLight.intensity = hasPendants ? mix(0, 7) : 0;
+      if (L.spotLight) L.spotLight.intensity = hasSpots ? mix(0, 10) : 0;
+      scene.environmentIntensity = mix(0.5, 0.1);
+      (scene.background as Color).copy(DAY_BG).lerp(NIGHT_BG, t);
+      (scene.fog as Fog).color.copy(scene.background as Color);
+      (statics.sky as MeshBasicMaterial).color.copy(DAY_SKY).lerp(NIGHT_SKY, t);
+      (leds.ledWash as MeshBasicMaterial).opacity = mix(0.16, 0.85);
+      glowMat.color.copy(WARM).multiplyScalar(mix(0.45, 1.6));
+      spotMat.color.set("#fff4e2").multiplyScalar(mix(0.6, 1.6));
+      poolMat.opacity = mix(0, 0.65);
+      spotPoolMat.opacity = mix(0, 0.4);
+    },
+    [scene, statics, leds, glowMat, spotMat, poolMat, spotPoolMat, hasLed, hasPendants, hasSpots],
+  );
+
+  // Re-apply whenever materials or lights change, then let the frame loop fade.
+  useLayoutEffect(() => {
+    applyNight(night.current);
+    invalidate();
+  }, [applyNight, invalidate]);
+
+  useFrame((_, delta) => {
+    const target = state.night ? 1 : 0;
+    if (night.current === target) return;
+    const step = reducedMotion ? 1 : delta / 0.6;
+    night.current = target > night.current ? Math.min(target, night.current + step) : Math.max(target, night.current - step);
+    applyNight(night.current);
+    invalidate();
+  });
+  useEffect(() => invalidate(), [state.night, invalidate]);
+
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const cancelCamera = useRef<() => void>(() => undefined);
+  const [resetToken, setResetToken] = useState(0);
+  const onReset = useCallback(() => setResetToken((t) => t + 1), []);
+  const view = VIEWS[state.layout];
+  const preview = mode === "preview";
+  const a = plan.anchors;
+  const [lx, ly, lz] = plan.windowLight;
+  const led = a.ledCenter;
+  const pendantCenter = a.pendants.length ? a.pendants[Math.floor(a.pendants.length / 2)] : null;
+
+  return (
+    <>
+      <hemisphereLight ref={(l) => void (lights.current.hemi = l)} args={["#fdfbf7", "#cbbfae", 1]} />
+      <primitive object={lightTarget} position={[cx, 0.4, cz]} />
+      {/* Daylight through the window: the only shadow caster (desktop). */}
+      <directionalLight
+        ref={(l) => void (lights.current.sun = l)}
+        position={[lx / 100, ly / 100, lz / 100]}
+        target={lightTarget}
+        color="#fff2df"
+        castShadow={shadows}
+        shadow-mapSize={[1024, 1024]}
+        shadow-radius={4}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.025}
+        shadow-camera-left={-span}
+        shadow-camera-right={span}
+        shadow-camera-top={span}
+        shadow-camera-bottom={-span}
+        shadow-camera-near={0.5}
+        shadow-camera-far={20}
+      />
+      {/* Night lights: always mounted (intensity 0 by day) so shaders never recompile. */}
+      <pointLight
+        ref={(l) => void (lights.current.ledLight = l)}
+        position={led ? [led.x / 100, led.y / 100, led.z / 100] : [cx, 1.3, 0.3]}
+        color={ledOpt?.color ?? "#ffb46b"}
+        distance={3.6}
+        decay={2}
+        intensity={0}
+      />
+      <pointLight
+        ref={(l) => void (lights.current.pendantLight = l)}
+        position={pendantCenter ? [pendantCenter.x / 100, pendantCenter.y / 100 - 0.05, pendantCenter.z / 100] : [cx, 1.6, cz]}
+        color="#ffc98a"
+        distance={3}
+        decay={2}
+        intensity={0}
+      />
+      <pointLight
+        ref={(l) => void (lights.current.spotLight = l)}
+        position={[cx, (dims.ceiling - 25) / 100, cz * 0.7]}
+        color="#ffe2bd"
+        distance={6}
+        decay={2}
+        intensity={0}
+      />
+      <Env />
+
+      <group scale={0.01}>
+        <Room plan={plan} floorId={state.floor} config={config} />
+        {(Object.keys(plan.geometries) as MatKey[]).map((key) => {
+          const casts = !["led", "ledWash", "wall", "ceiling", "sky", "frame"].includes(key);
+          const receives = !["led", "ledWash", "sky"].includes(key);
+          return (
+            <mesh
+              key={key}
+              geometry={plan.geometries[key]}
+              material={materials[key]}
+              castShadow={casts}
+              receiveShadow={receives}
+              renderOrder={key === "ledWash" ? 2 : 0}
+            />
+          );
+        })}
+        <Pendants anchors={a} shape={state.pendantShape} option={config.pendants.find((p) => p.id === state.pendant)} glow={glowMat} ceiling={dims.ceiling} />
+        <Spots anchors={a} material={spotMat} />
+        <Pools items={a.pendantPools} size={95} material={poolMat} />
+        <Pools items={a.spotPools} size={80} material={spotPoolMat} />
+        <Seating anchors={a} style={state.seating} />
+        <Plants anchors={a} simple={simple} />
+        <Props anchors={a} />
+      </group>
+
+      <ContactShadows
+        key={`${plan.bounds.min.join()}-${plan.bounds.max.join()}-${state.seating}-${state.table}-${state.plants}-${state.props}-${state.fridge}-${state.fridgePosition}-${state.island}`}
+        frames={1}
+        position={[cx, 0.002, cz]}
+        scale={[max.x - min.x + 1.6, max.z - min.z + 1.6]}
+        resolution={quality === "low" ? 256 : 512}
+        blur={2.4}
+        far={1.6}
+        opacity={0.55}
+        color="#2a231b"
+      />
+
+      <OrbitControls
+        ref={controlsRef}
+        makeDefault
+        enablePan={false}
+        enableZoom={!preview}
+        enableDamping
+        dampingFactor={0.12}
+        rotateSpeed={preview ? 0.5 : 0.7}
+        zoomSpeed={0.8}
+        minPolarAngle={preview ? view.polar : 0.38}
+        maxPolarAngle={preview ? view.polar : Math.PI / 2 - 0.1}
+        minAzimuthAngle={preview ? view.az - 0.5 : view.azRange[0]}
+        maxAzimuthAngle={preview ? view.az + 0.5 : view.azRange[1]}
+        onStart={() => cancelCamera.current()}
+      />
+      {preview && <PreviewTouch controlsRef={controlsRef} />}
+      <Rig
+        controlsRef={controlsRef}
+        cancelRef={cancelCamera}
+        min={min}
+        max={max}
+        layout={state.layout}
+        preview={preview}
+        reducedMotion={!!reducedMotion}
+        intro={!!intro && !reducedMotion && !preview}
+        resetToken={resetToken}
+      />
+      <Ready onReady={onReady} />
+      {onWeak && quality === "high" && <FpsProbe onWeak={onWeak} />}
+      {handleRef && <Api handleRef={handleRef} onReset={onReset} />}
+    </>
+  );
+}
+
+/**
+ * Procedural studio environment for reflections (no HDR file). Memoised: drei
+ * re-renders the cube map whenever its children change identity.
+ */
+const Env = memo(function Env() {
+  return (
+    <Environment resolution={128} frames={1}>
+      <color attach="background" args={["#a7a19a"]} />
+      <Lightformer form="rect" intensity={2.2} position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[12, 12, 1]} />
+      <Lightformer form="rect" intensity={1.6} position={[-7, 2.4, 2]} rotation-y={Math.PI / 2} scale={[4, 3, 1]} />
+      <Lightformer form="rect" intensity={1} position={[0, 2.5, 8]} rotation-y={Math.PI} scale={[12, 3, 1]} />
+      <Lightformer form="ring" intensity={1.2} position={[4, 4, 3]} scale={2} />
+    </Environment>
+  );
+});
+
+/* ------------------------------------------------------------------ */
+/* Room                                                                 */
+/* ------------------------------------------------------------------ */
+
+function Room({ plan, floorId, config }: { plan: KitchenPlan; floorId: string; config: KitchenConfiguratorConfig }) {
+  const size = 4000;
+  const option = config.floors.find((f) => f.id === floorId) ?? config.floors[0];
+  const floor = useMemo(
+    () => new MeshStandardMaterial({ map: floorTexture(option, size), roughness: option.kind === "parquet" ? 0.55 : 0.35 }),
+    [option],
+  );
+  useEffect(() => () => disposeLater([floor]), [floor]);
+  const cx = (plan.room.minX + plan.room.maxX) / 2;
+  return (
+    <mesh rotation-x={-Math.PI / 2} position={[cx, 0, plan.room.maxZ / 2]} material={floor} receiveShadow>
+      <planeGeometry args={[size, size]} />
+    </mesh>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Instanced extras                                                     */
+/* ------------------------------------------------------------------ */
+
+function useInstances(mesh: RefObject<InstancedMesh | null>, matrices: Matrix4[]) {
+  const invalidate = useThree((s) => s.invalidate);
+  useLayoutEffect(() => {
+    const m = mesh.current;
+    if (!m) return;
+    matrices.forEach((mat, i) => m.setMatrixAt(i, mat));
+    m.instanceMatrix.needsUpdate = true;
+    invalidate();
+  }, [mesh, matrices, invalidate]);
+}
+
+function Instanced({
+  geometry,
+  material,
+  matrices,
+  cast = true,
+  colors,
+}: {
+  geometry: BufferGeometry;
+  material: Material;
+  matrices: Matrix4[];
+  cast?: boolean;
+  colors?: Color[];
+}) {
+  const ref = useRef<InstancedMesh>(null);
+  useInstances(ref, matrices);
+  useLayoutEffect(() => {
+    const m = ref.current;
+    if (!m || !colors) return;
+    colors.forEach((c, i) => m.setColorAt(i, c));
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  }, [colors]);
+  if (!matrices.length) return null;
+  return (
+    <instancedMesh
+      key={matrices.length}
+      ref={ref}
+      args={[geometry, material, matrices.length]}
+      castShadow={cast}
+      receiveShadow
+      frustumCulled={false}
+    />
+  );
+}
+
+function Pendants({
+  anchors,
+  shape,
+  option,
+  glow,
+  ceiling,
+}: {
+  anchors: KitchenAnchors;
+  shape: "dome" | "cylinder";
+  option: { color: string | null; metal: boolean } | undefined;
+  glow: Material;
+  ceiling: number;
+}) {
+  const geo = useMemo(() => pendantGeometry(shape), [shape]);
+  const cord = useMemo(() => cordGeometry(), []);
+  const shadeMat = useMemo(
+    () =>
+      new MeshStandardMaterial({
+        color: option?.color ?? "#1d1f21",
+        metalness: option?.metal ? 1 : 0.2,
+        roughness: option?.metal ? 0.28 : 0.55,
+        side: DoubleSide,
+      }),
+    [option],
+  );
+  const cordMat = useMemo(() => new MeshStandardMaterial({ color: "#1d1f21", roughness: 0.6 }), []);
+  useEffect(() => () => disposeLater([geo.shade, geo.glow]), [geo]);
+  useEffect(() => () => disposeLater([shadeMat]), [shadeMat]);
+  useEffect(() => () => disposeLater([cord, cordMat]), [cord, cordMat]);
+  const shades = useMemo(() => anchors.pendants.map((p) => placeMatrix(p)), [anchors]);
+  const cords = useMemo(
+    () =>
+      anchors.pendants.map((p) =>
+        new Matrix4().makeScale(1, ceiling - (p.y + geo.height), 1).setPosition(p.x, p.y + geo.height, p.z),
+      ),
+    [anchors, ceiling, geo],
+  );
+  if (!option?.color || !anchors.pendants.length) return null;
+  return (
+    <>
+      <Instanced geometry={geo.shade} material={shadeMat} matrices={shades} />
+      <Instanced geometry={geo.glow} material={glow} matrices={shades} cast={false} />
+      <Instanced geometry={cord} material={cordMat} matrices={cords} cast={false} />
+    </>
+  );
+}
+
+function Spots({ anchors, material }: { anchors: KitchenAnchors; material: Material }) {
+  const geo = useMemo(() => spotGeometry(), []);
+  useEffect(() => () => disposeLater([geo]), [geo]);
+  const m = useMemo(() => anchors.spots.map((p) => placeMatrix(p)), [anchors]);
+  return <Instanced geometry={geo} material={material} matrices={m} cast={false} />;
+}
+
+function Pools({ items, size, material }: { items: Placement[]; size: number; material: Material }) {
+  const geo = useMemo(() => poolGeometry(), []);
+  useEffect(() => () => disposeLater([geo]), [geo]);
+  const m = useMemo(() => items.map((p) => placeMatrix(p, size)), [items, size]);
+  return <Instanced geometry={geo} material={material} matrices={m} cast={false} />;
+}
+
+const SEAT_WOOD = { base: "#B88A5A", dark: "#7E5A36", light: "#D2A979", grainScale: 40, seed: 5 };
+
+function Seating({ anchors, style }: { anchors: KitchenAnchors; style: string }) {
+  const stool = useMemo(() => stoolGeometry(), []);
+  const chair = useMemo(() => chairGeometry(), []);
+  const table = useMemo(() => (anchors.table ? tableGeometry(anchors.table.shape) : null), [anchors.table]);
+  const mats = useMemo(() => {
+    const wood = new MeshStandardMaterial({ map: woodTexture(SEAT_WOOD), roughness: 0.6 });
+    const black = new MeshStandardMaterial({ color: "#1d1f21", metalness: 0.55, roughness: 0.4 });
+    const seatBlack = new MeshStandardMaterial({ color: "#26272a", roughness: 0.5 });
+    return style === "metal" ? { seat: seatBlack, frame: black, top: wood } : { seat: wood, frame: wood, top: wood };
+  }, [style]);
+  useEffect(() => () => disposeLater([stool.seat, stool.frame, chair.seat, chair.frame]), [stool, chair]);
+  useEffect(() => () => disposeLater([table?.top, table?.frame]), [table]);
+  useEffect(() => () => disposeLater([mats.seat, mats.frame, mats.top]), [mats]);
+  const stools = useMemo(() => anchors.stools.map((p) => placeMatrix(p)), [anchors]);
+  const chairs = useMemo(() => anchors.chairs.map((p) => placeMatrix(p)), [anchors]);
+  if (style === "none") return null;
+  const t = anchors.table;
+  return (
+    <>
+      <Instanced geometry={stool.seat} material={mats.seat} matrices={stools} />
+      <Instanced geometry={stool.frame} material={mats.frame} matrices={stools} />
+      <Instanced geometry={chair.seat} material={mats.seat} matrices={chairs} />
+      <Instanced geometry={chair.frame} material={mats.frame} matrices={chairs} />
+      {t && table && (
+        <group position={[t.x, t.y, t.z]} rotation-y={t.rotY}>
+          <mesh geometry={table.top} material={mats.top} castShadow receiveShadow />
+          <mesh geometry={table.frame} material={mats.frame} castShadow receiveShadow />
+        </group>
+      )}
+    </>
+  );
+}
+
+function Plants({ anchors, simple }: { anchors: KitchenAnchors; simple: boolean }) {
+  const leaf = useMemo(() => leafGeometry(), []);
+  const leafMat = useMemo(() => new MeshStandardMaterial({ color: "#ffffff", roughness: 0.55, side: DoubleSide }), []);
+  const potMat = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), []);
+  const built = useMemo(() => buildPlants(anchors, simple), [anchors, simple]);
+  useEffect(() => () => disposeLater([leaf, leafMat, potMat]), [leaf, leafMat, potMat]);
+  useEffect(() => () => disposeLater([built.pots]), [built]);
+  return (
+    <>
+      <Instanced geometry={leaf} material={leafMat} matrices={built.leaves.matrices} colors={built.leaves.colors} />
+      {built.pots && <mesh geometry={built.pots} material={potMat} castShadow receiveShadow />}
+    </>
+  );
+}
+
+function Props({ anchors }: { anchors: KitchenAnchors }) {
+  const built = useMemo(() => buildProps(anchors), [anchors]);
+  const matte = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }), []);
+  const metal = useMemo(() => new MeshStandardMaterial({ vertexColors: true, metalness: 0.95, roughness: 0.28 }), []);
+  useEffect(() => () => disposeLater([built.matte, built.metal]), [built]);
+  useEffect(() => () => disposeLater([matte, metal]), [matte, metal]);
+  return (
+    <>
+      {built.matte && <mesh geometry={built.matte} material={matte} castShadow receiveShadow />}
+      {built.metal && <mesh geometry={built.metal} material={metal} castShadow receiveShadow />}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Camera                                                               */
+/* ------------------------------------------------------------------ */
+
+/** In the hero preview, vertical swipes must keep scrolling the page. */
+function PreviewTouch({ controlsRef }: { controlsRef: RefObject<OrbitControlsImpl | null> }) {
+  useEffect(() => {
+    const el = controlsRef.current?.domElement as HTMLElement | undefined;
+    if (el) el.style.touchAction = "pan-y";
+  });
+  return null;
+}
+
+/** Distance at which every corner of the box fits in the frustum. */
+function fitDistance(min: Vector3, max: Vector3, target: Vector3, dir: Vector3, fov: number, aspect: number, margin: number) {
+  const f = dir.clone().negate();
+  const right = new Vector3().crossVectors(f, UP).normalize();
+  const up = new Vector3().crossVectors(right, f).normalize();
+  const tanV = Math.tan((fov * Math.PI) / 360) * margin;
+  const tanH = tanV * aspect;
+  let d = 0;
+  const p = new Vector3();
+  for (const x of [min.x, max.x])
+    for (const y of [min.y, max.y])
+      for (const z of [min.z, max.z]) {
+        p.set(x, y, z).sub(target);
+        const depth = p.dot(f);
+        d = Math.max(d, Math.abs(p.dot(right)) / tanH - depth, Math.abs(p.dot(up)) / tanV - depth);
+      }
+  return d;
+}
+
+function direction(az: number, polar: number) {
+  return new Vector3(Math.sin(polar) * Math.sin(az), Math.cos(polar), Math.sin(polar) * Math.cos(az));
+}
+
+interface RigProps {
+  controlsRef: RefObject<OrbitControlsImpl | null>;
+  cancelRef: RefObject<() => void>;
+  min: Vector3;
+  max: Vector3;
+  layout: LayoutId;
+  preview: boolean;
+  reducedMotion: boolean;
+  intro: boolean;
+  resetToken: number;
+}
+
+/**
+ * Frames the kitchen: on load (with one slow glide from a wide angle), on
+ * layout changes and on "reset view". Any touch on the canvas stops a move.
+ */
+function Rig({ controlsRef, cancelRef, min, max, layout, preview, reducedMotion, intro, resetToken }: RigProps) {
+  const camera = useThree((s) => s.camera) as PerspectiveCamera;
+  const width = useThree((s) => s.size.width);
+  const height = useThree((s) => s.size.height);
+  const invalidate = useThree((s) => s.invalidate);
+  const anim = useRef<{ p0: Vector3; p1: Vector3; t0: Vector3; t1: Vector3; t: number; duration: number; smooth: boolean } | null>(null);
+  const last = useRef<{ layout: LayoutId; reset: number; min: Vector3 } | null>(null);
+
+  useEffect(() => {
+    cancelRef.current = () => {
+      anim.current = null;
+    };
+  }, [cancelRef]);
+
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls || width === 0 || height === 0) return;
+    const prev = last.current;
+    const first = prev === null;
+    const angleReset = first || prev.layout !== layout || prev.reset !== resetToken;
+    const boundsChanged = !first && prev.min !== min;
+    last.current = { layout, reset: resetToken, min };
+
+    const v = VIEWS[layout];
+    const az = angleReset ? v.az : controls.getAzimuthalAngle();
+    const polar = angleReset ? v.polar : controls.getPolarAngle();
+    const target = new Vector3((min.x + max.x) / 2, preview ? 0.95 : 0.85, (min.z + max.z) / 2);
+    const dir = direction(az, polar);
+    const aspect = width / height;
+    const dist = fitDistance(min, max, target, dir, camera.fov, aspect, preview ? 0.96 : 0.88);
+    controls.minDistance = preview ? dist : Math.min(1.5, dist * 0.55);
+    controls.maxDistance = preview ? dist : Math.max(dist * 1.6, 4);
+    const pos = target.clone().addScaledVector(dir, dist);
+
+    if (first && intro) {
+      // Slow glide from a wide, high angle to the default view.
+      const wideAz = Math.min(v.azRange[1], v.az + 0.7);
+      const start = target.clone().addScaledVector(direction(wideAz, Math.max(0.5, polar - 0.35)), Math.min(dist * 1.5, controls.maxDistance));
+      camera.position.copy(start);
+      controls.target.copy(target);
+      controls.update();
+      anim.current = { p0: start, p1: pos, t0: target.clone(), t1: target, t: 0, duration: 2.5, smooth: true };
+    } else if (!first && !reducedMotion && (angleReset || boundsChanged)) {
+      anim.current = { p0: camera.position.clone(), p1: pos, t0: controls.target.clone(), t1: target, t: 0, duration: 0.6, smooth: false };
+    } else if (!anim.current || !anim.current.smooth) {
+      anim.current = null;
+      camera.position.copy(pos);
+      controls.target.copy(target);
+      controls.update();
+    } else {
+      anim.current.p1 = pos;
+      anim.current.t1 = target;
+    }
+    invalidate();
+  }, [controlsRef, camera, min, max, layout, preview, reducedMotion, intro, resetToken, width, height, invalidate]);
+
+  const tmp = useMemo(() => new Vector3(), []);
+  useFrame((_, delta) => {
+    const a = anim.current;
+    const controls = controlsRef.current;
+    if (!a || !controls) return;
+    a.t = Math.min(1, a.t + Math.min(delta, 0.05) / a.duration);
+    const e = a.smooth ? (a.t < 0.5 ? 4 * a.t ** 3 : 1 - (-2 * a.t + 2) ** 3 / 2) : 1 - (1 - a.t) ** 3;
+    if (a.smooth) {
+      // Glide along an arc around the target rather than a straight line.
+      const r0 = a.p0.clone().sub(a.t0);
+      const r1 = a.p1.clone().sub(a.t1);
+      const len = r0.length() + (r1.length() - r0.length()) * e;
+      tmp.copy(r0).normalize().lerp(r1.clone().normalize(), e).normalize().multiplyScalar(len);
+      controls.target.lerpVectors(a.t0, a.t1, e);
+      camera.position.copy(controls.target).add(tmp);
+    } else {
+      camera.position.lerpVectors(a.p0, a.p1, e);
+      controls.target.lerpVectors(a.t0, a.t1, e);
+    }
+    controls.update();
+    if (a.t < 1) invalidate();
+    else anim.current = null;
+  });
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Lifecycle helpers                                                    */
+/* ------------------------------------------------------------------ */
+
+function Ready({ onReady }: { onReady?: () => void }) {
+  const done = useRef(false);
+  useFrame(() => {
+    if (done.current) return;
+    done.current = true;
+    // Let this frame reach the screen before announcing it.
+    if (onReady) requestAnimationFrame(() => onReady());
+  });
+  return null;
+}
+
+/**
+ * Watches the first two seconds (after shaders have compiled). Below 30 fps
+ * the device is treated as weak: shadows off, simpler plants, lower DPR.
+ */
+function FpsProbe({ onWeak }: { onWeak: () => void }) {
+  const invalidate = useThree((s) => s.invalidate);
+  const s = useRef({ start: 0, frames: 0, done: false, skip: 8 });
+  useFrame(() => {
+    const p = s.current;
+    if (p.done) return;
+    const now = performance.now();
+    if (p.skip > 0) {
+      p.skip -= 1;
+      p.start = now;
+      invalidate();
+      return;
+    }
+    p.frames += 1;
+    const elapsed = now - p.start;
+    if (elapsed >= 2000) {
+      p.done = true;
+      if ((p.frames * 1000) / elapsed < 30) onWeak();
+      return;
+    }
+    invalidate();
+  });
+  return null;
+}
+
+function Api({ handleRef, onReset }: { handleRef: RefObject<KitchenCanvasHandle | null>; onReset: () => void }) {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const invalidate = useThree((s) => s.invalidate);
+
+  useEffect(() => {
+    handleRef.current = {
+      snapshot: () => {
+        const prev = gl.getPixelRatio();
+        const ratio = Math.min(2, 2400 / Math.max(size.width, size.height));
+        gl.setPixelRatio(Math.max(prev, ratio));
+        gl.render(scene, camera);
+        const out = document.createElement("canvas");
+        out.width = gl.domElement.width;
+        out.height = gl.domElement.height;
+        out.getContext("2d")?.drawImage(gl.domElement, 0, 0);
+        gl.setPixelRatio(prev);
+        invalidate();
+        return out;
+      },
+      resetView: onReset,
+    };
+    return () => {
+      handleRef.current = null;
+    };
+  }, [handleRef, gl, scene, camera, size, invalidate, onReset]);
+  return null;
+}

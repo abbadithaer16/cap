@@ -1,0 +1,9 @@
+node_modules
+.next
+out
+next-env.d.ts
+*.tsbuildinfo
+# made by scripts/optimize-images.mjs
+public/_img
+.generated
+*-deploy.zip

@@ -1,0 +1,82 @@
+# kitchen-template
+
+Demo website for a kitchen company, in English (LTR) and Arabic (RTL, simple
+Gulf dialect), with a 3D kitchen designer that sends the visitor's design on
+WhatsApp. Next.js App Router, TypeScript, Tailwind CSS 4, static export to
+`out/`.
+
+Current brand: **Alman Kitchens** (Muscat).
+
+## Commands
+
+```bash
+npm install
+npm run dev          # http://localhost:3000
+npm run build        # static site in out/ (no server needed)
+npm run deploy-zip   # out/ -> site-deploy.zip (index.html at the root)
+```
+
+`npm run build` and `npm run dev` first run `scripts/optimize-images.mjs`,
+which writes light WebP copies of the brand images to `public/_img/`
+(gitignored). Deploy by dragging `out/` (or the zip) onto Netlify Drop, or
+point any static host at `out/`.
+
+## A new brand in one step
+
+Edit **`brand.config.ts`**: name (en/ar), tagline, logo paths, colours,
+WhatsApp number and message, city and address, default language, and
+optionally the project photos and "start from" kitchens. Nothing else in the
+code names the brand.
+
+Put the brand's files in the folder the config points to, e.g.
+`public/brands/<brand>/`:
+
+| File | Used for | If missing |
+|---|---|---|
+| `logo.onDark` (transparent PNG, light artwork) | dark header | brand name in an elegant typeface |
+| `logo.onLight` (dark artwork) | footer, downloaded design image | brand name as text / no logo on the image |
+| `icon` (512 x 512 PNG) | favicon and Apple touch icon | browser default |
+| `gallery/` photos | "Our Projects" (sorted by file name) | "Your projects here" placeholders |
+
+Then run `npm run build`. To keep several brands side by side, copy the whole
+`kitchen-template` folder once per brand and edit its `brand.config.ts`.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `brand.config.ts` | Everything about the brand (see above). |
+| `kitchen.catalog.ts` | What the 3D designer offers (layouts, colours, worktops, handles, extras), with labels in both languages. Shared by all brands. |
+| `i18n/en.ts`, `i18n/ar.ts` | Every interface text. `{brand}`, `{tagline}`, `{city}` are filled in from the config. |
+| `app/` | Routes: `/` and `/design/` in the default language, `/ar/…` (or `/en/…`) for the other one. |
+| `components/` | Page sections. `components/kitchen-configurator/` is the 3D designer (see its README). |
+| `lib/site.ts` | Language paths, WhatsApp links, address helpers. |
+| `lib/assets.ts` | Finds logo and gallery files at build time (missing file = text fallback). |
+| `public/configurator/` | A render of the 3D designer, shown in the hero until the live 3D loads. |
+
+## How it behaves
+
+- **Languages**: the button in the header switches between English and
+  العربية on the same page. The 3D design is kept when switching.
+- **WhatsApp**: "Send my design on WhatsApp" opens a chat with the number in
+  the config, starting with the config's message, then every choice: layout,
+  wall lengths, island, door, colours and finish, worktop, backsplash,
+  handles, fridge, lighting, seating, plants, wall paint and floor.
+- **Start from one of our kitchens**: the strip above the 3D view (and the
+  "Start from this kitchen" links under each project photo) loads the
+  closest colours and materials for that photo. Layout and wall lengths are
+  kept; everything can be changed afterwards.
+- **Demo mode** (`demo: true`): "Demo version for <brand>" in the footer and
+  `<meta name="robots" content="noindex, nofollow">` on every page.
+  `robots.txt` still allows crawling so search engines can see the tag.
+- **Link previews**: set `siteUrl` to the final address to add the preview
+  image and canonical URLs.
+
+## Notes
+
+- Headings in Arabic use a 14 KB subset of Noto Kufi Arabic
+  (`scripts/make-kufi-subset.sh`); body text uses Almarai (Arabic) and
+  Manrope (Latin). All fonts are self-hosted, OFL licences in `app/fonts/`.
+- The 3D view loads only on the design page, or on the home page after the
+  page is idle (never with reduced motion, Save-Data or on weak devices; the
+  render stays instead).
