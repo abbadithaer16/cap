@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 import { END_ID, widthForSpace } from "./layout";
 import type { SelectedInfo } from "./layout";
 import { Chips, Note, SectionTitle, Swatch, Switch } from "./Steps";
-import type { ConfiguratorText, GlassSpec, KitchenConfiguratorConfig, KitchenState, PlannerConfig, Unit } from "./types";
+import { DEFAULT_SINK } from "./layout";
+import type { ConfiguratorText, GlassSpec, KitchenConfiguratorConfig, KitchenState, PlannerConfig, SinkSpec, Unit } from "./types";
 
 export interface CabinetPanelProps {
   info: SelectedInfo;
@@ -126,14 +127,10 @@ export function CabinetPanel(props: CabinetPanelProps) {
               onChange={(v) => onEdit((u) => ({ ...u, w: Number(v) }))}
             />
           )}
-          {error && (
-            <p role="alert" className="rounded-md border border-accent/60 bg-accent/10 px-3 py-2 text-sm leading-relaxed text-ink">
-              {error}
-            </p>
-          )}
-          {!error && info.free > 0.5 && <p className="text-xs text-muted">{t.freeSpace.replace("{free}", fmt(info.free))}</p>}
+          {!lockedWidth && <FitMessage error={error} free={info.free} text={text} />}
         </section>
         {unit.kind === "glass" && <GlassOptions {...props} />}
+        {unit.kind === "sink" && <SinkOptions {...props} />}
         {unit.id !== END_ID && (
           <button
             type="button"
@@ -216,6 +213,50 @@ function GlassOptions({ info, planner, text, idPrefix, onEdit }: CabinetPanelPro
         </div>
       </fieldset>
       <Switch label={t.led} hint={t.ledHint} checked={g.led} onChange={(v) => set({ led: v })} />
+    </div>
+  );
+}
+
+/** "Doesn't fit" message after a rejected change, otherwise the free space on the wall. */
+function FitMessage({ error, free, text }: { error: string | null; free: number; text: ConfiguratorText }) {
+  if (error) {
+    return (
+      <p role="alert" className="rounded-md border border-accent/60 bg-accent/10 px-3 py-2 text-sm leading-relaxed text-ink">
+        {error}
+      </p>
+    );
+  }
+  return free > 0.5 ? <p className="text-xs text-muted">{text.planner.freeSpace.replace("{free}", fmt(free))}</p> : null;
+}
+
+/** Sink: size (the cabinet takes its width), material, tap colour. */
+function SinkOptions({ info, planner, text, idPrefix, onEdit, error }: CabinetPanelProps) {
+  const t = text.planner;
+  const s = info.unit.sink ?? DEFAULT_SINK;
+  const set = (patch: Partial<SinkSpec>) =>
+    onEdit((u) => {
+      const sink = { ...(u.sink ?? DEFAULT_SINK), ...patch };
+      return { ...u, sink, w: planner.sinks.find((x) => x.id === sink.size)?.w ?? u.w };
+    });
+  return (
+    <div className="space-y-5">
+      <section className="space-y-2.5">
+        <SectionTitle>{t.sinkSize}</SectionTitle>
+        <Chips name={`${idPrefix}-sink-size`} options={planner.sinks} value={s.size} onChange={(v) => set({ size: v })} />
+        <FitMessage error={error} free={info.free} text={text} />
+      </section>
+      <section className="space-y-2.5">
+        <SectionTitle>{t.sinkMaterial}</SectionTitle>
+        <Chips name={`${idPrefix}-sink-mat`} options={planner.sinkMaterials} value={s.material} onChange={(v) => set({ material: v })} />
+      </section>
+      <fieldset>
+        <legend className="mb-3 font-display text-sm font-bold text-ink">{t.tap}</legend>
+        <div className="flex flex-wrap gap-x-2 gap-y-3">
+          {planner.taps.map((tp) => (
+            <Swatch key={tp.id} name={`${idPrefix}-tap`} checked={s.tap === tp.id} onSelect={() => set({ tap: tp.id })} style={{ backgroundColor: tp.color }} label={tp.label} />
+          ))}
+        </div>
+      </fieldset>
     </div>
   );
 }

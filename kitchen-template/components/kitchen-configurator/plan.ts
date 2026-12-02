@@ -20,7 +20,8 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { ISLAND_DEPTH, ISLAND_OVERHANG, fridgeFit, islandSlot } from "./fit";
 import { END_ID, MIN_FREE_PICK, baseSpan, islandUnits, place, runDefs, runUnits, selectionKey, wallSpan } from "./layout";
 import type { PlacedUnit, RunDef, Selection } from "./layout";
-import type { Dimensions, DoorStyleId, FrameId, GlassType, HandleTypeId, KitchenState, Unit } from "./types";
+import { DEFAULT_SINK } from "./layout";
+import type { Dimensions, DoorStyleId, FrameId, GlassType, HandleTypeId, KitchenState, SinkSize, SinkSpec, TapId, Unit } from "./types";
 
 export type Zone = "upper" | "lower" | "island";
 
@@ -52,7 +53,12 @@ export type MatKey =
   | "frameBronze"
   | "frameGold"
   | "cabLed"
-  | "cabGlow";
+  | "cabGlow"
+  | "granite"
+  | "graniteBowl"
+  | "tapChrome"
+  | "tapBlack"
+  | "tapGold";
 
 /** Materials whose textures need continuous world-space UVs. */
 const TEXTURED: ReadonlySet<MatKey> = new Set<MatKey>([
@@ -65,11 +71,15 @@ const TEXTURED: ReadonlySet<MatKey> = new Set<MatKey>([
   "worktop",
   "splash",
   "glassFluted",
+  "granite",
 ]);
 
 /** Glass and frame materials of glass-door cabinets, by catalogue id. */
 const GLASS_KEYS: Record<GlassType, MatKey> = { clear: "glassClear", frosted: "glassFrosted", fluted: "glassFluted", smoked: "glassSmoked" };
 const FRAME_KEYS: Record<FrameId, MatKey> = { black: "frameBlack", bronze: "frameBronze", gold: "frameGold" };
+const TAP_KEYS: Record<TapId, MatKey> = { chrome: "tapChrome", black: "tapBlack", gold: "tapGold" };
+/** Bowls per sink size (the cabinet takes the sink's width). */
+const SINK_BOWLS: Record<SinkSize, 1 | 2> = { single60: 1, single80: 1, double100: 2, double120: 2 };
 
 /** A point in world centimetres plus a rotation about y (radians). */
 export interface Placement {
@@ -572,7 +582,7 @@ function buildBaseUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, 
       b.hollow(m, u0, u1, dims.plinth, baseTop, D - 0.5, [(dims.plinth + baseTop) / 2]);
       break;
     case "sink":
-      buildSink(b, m, u0, u1, dims);
+      buildSink(b, m, u0, u1, dims, unit.sink ?? DEFAULT_SINK);
       b.doors(m, u0, u1, doorBottom, doorTop, D, side, "base", u1 - u0 >= 80 ? 2 : 1);
       break;
     case "appliance":
@@ -722,13 +732,30 @@ function buildHob(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensio
   }
 }
 
-function buildSink(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensions) {
+/**
+ * Inset sink: one or two bowls, stainless steel or black granite, and a
+ * tap in chrome, black or gold (centred between two bowls).
+ */
+function buildSink(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensions, spec: SinkSpec) {
   const top = dims.baseHeight + dims.worktop;
   const cu = (u0 + u1) / 2;
-  b.box(m, "steel", u0 + 5, u1 - 5, top, top + 0.3, 9, 52);
-  b.box(m, "basin", u0 + 8, u1 - 8, top + 0.3, top + 0.45, 12, 49);
-  b.cyl(m, "steel", "y", [cu, top + 16, 6], 1.4, 32, 16);
-  b.cyl(m, "steel", "v", [cu, top + 31, 6 + 9], 1.1, 18, 16);
+  const granite = spec.material === "granite";
+  const rim: MatKey = granite ? "granite" : "steel";
+  const bowl: MatKey = granite ? "graniteBowl" : "basin";
+  b.box(m, rim, u0 + 4, u1 - 4, top, top + (granite ? 0.8 : 0.3), 8, 53);
+  const y = top + (granite ? 0.8 : 0.3);
+  const bowls: [number, number][] =
+    SINK_BOWLS[spec.size] === 2 ? [[u0 + 8, cu - 2], [cu + 2, u1 - 8]] : [[u0 + 8, u1 - 8]];
+  for (const [a, c] of bowls) {
+    b.box(m, bowl, a, c, y, y + 0.15, 12, 49);
+    // Drain
+    b.cyl(m, rim, "y", [(a + c) / 2, y + 0.2, 30], 1.8, 0.1, 16);
+  }
+  // Tap: column, spout and lever.
+  const tap = TAP_KEYS[spec.tap];
+  b.cyl(m, tap, "y", [cu, top + 16, 6], 1.4, 32, 16);
+  b.cyl(m, tap, "v", [cu, top + 31, 6 + 9], 1.1, 18, 16);
+  b.cyl(m, tap, "u", [cu + 3, top + 22, 6], 0.5, 6, 8);
 }
 
 function buildIsland(

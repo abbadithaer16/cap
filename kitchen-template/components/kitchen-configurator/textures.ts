@@ -436,3 +436,19 @@ export function flutedTexture(): Texture {
     return toTexture(c, [2.5, 100]);
   });
 }
+
+/** Black granite sink: near-black with a fine light speckle. */
+export function graniteSinkTexture(): Texture {
+  return cached("granite-sink", () => {
+    const S = 128;
+    const { c, ctx } = canvas(S, S);
+    const rand = rng(91);
+    ctx.fillStyle = "#1a1b1d";
+    ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 900; i++) {
+      ctx.fillStyle = rand() < 0.7 ? "rgba(70,72,76,0.8)" : "rgba(150,152,156,0.7)";
+      ctx.fillRect(rand() * S, rand() * S, 1, 1);
+    }
+    return toTexture(c, [20, 20]);
+  });
+}

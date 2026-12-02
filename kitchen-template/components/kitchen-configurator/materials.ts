@@ -9,7 +9,7 @@ import { AdditiveBlending, Color, DoubleSide, MeshBasicMaterial, MeshPhysicalMat
 import type { Material } from "three";
 
 import type { MatKey } from "./plan";
-import { brushedTexture, flutedTexture, rampTexture, subwayTexture, woodTexture, worktopTexture } from "./textures";
+import { brushedTexture, flutedTexture, graniteSinkTexture, rampTexture, subwayTexture, woodTexture, worktopTexture } from "./textures";
 import type { BacksplashOption, CabinetColor, HandleColorOption, PaintFinishId, WorktopOption } from "./types";
 
 type Group<K extends MatKey> = Record<K, Material>;
@@ -80,7 +80,8 @@ export function wallMaterial(color: string) {
 type StaticKey =
   | "gola" | "steel" | "glass" | "basin" | "ceiling" | "frame" | "sky"
   | "glassClear" | "glassFrosted" | "glassFluted" | "glassSmoked"
-  | "frameBlack" | "frameBronze" | "frameGold" | "cabLed" | "cabGlow";
+  | "frameBlack" | "frameBronze" | "frameGold" | "cabLed" | "cabGlow"
+  | "granite" | "graniteBowl" | "tapChrome" | "tapBlack" | "tapGold";
 
 /** Cabinet glass: light, see-through panes (no extra render pass, so phones stay smooth). */
 function cabinetGlass(color: string, opacity: number, roughness: number, map?: ReturnType<typeof flutedTexture>) {
@@ -98,6 +99,12 @@ export function staticMaterials(): Group<StaticKey> {
     frameBronze: new MeshStandardMaterial({ color: "#8c6a43", metalness: 0.85, roughness: 0.35 }),
     frameGold: new MeshStandardMaterial({ color: "#c9a55c", metalness: 1, roughness: 0.28 }),
     cabLed: new MeshBasicMaterial({ color: "#ffd9a8", toneMapped: false }),
+    // Black granite composite sink: fine light speckle on near-black.
+    granite: new MeshStandardMaterial({ map: graniteSinkTexture(), roughness: 0.55 }),
+    graniteBowl: new MeshStandardMaterial({ color: "#141517", roughness: 0.7 }),
+    tapChrome: new MeshStandardMaterial({ color: "#e6e9ec", metalness: 1, roughness: 0.12 }),
+    tapBlack: new MeshStandardMaterial({ color: "#1d1f21", metalness: 0.4, roughness: 0.45 }),
+    tapGold: new MeshStandardMaterial({ color: "#c9a55c", metalness: 1, roughness: 0.25 }),
     // Soft glow on the back panel behind the glass (brighter at night).
     cabGlow: new MeshBasicMaterial({
       map: rampTexture("radial"),

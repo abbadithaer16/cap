@@ -297,6 +297,9 @@ export interface ConfiguratorText {
     frame: string;
     led: string;
     ledHint: string;
+    sinkSize: string;
+    sinkMaterial: string;
+    tap: string;
   };
   /** "Start from one of our kitchens" strip above the 3D view. */
   startTitle: string;
