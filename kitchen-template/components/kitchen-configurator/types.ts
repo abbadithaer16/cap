@@ -57,6 +57,8 @@ export interface KitchenState {
   wallPaint: string;
   /** id from `config.floors` */
   floor: string;
+  /** Cabinets the visitor has edited, per run (see RunCabinets). */
+  cabinets?: Partial<Record<RunKey, RunCabinets>>;
 }
 
 export interface Option<T extends string = string> {
@@ -275,6 +277,91 @@ export interface ConfiguratorText {
   startButton: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* Planner: individual cabinets, appliances and accessories           */
+/* ------------------------------------------------------------------ */
+
+/** Cabinet runs: main wall, first and second side walls, island. */
+export type RunKey = "main" | "side" | "side2" | "island";
+export type BaseKind = "door" | "door2" | "drawer2" | "drawer3" | "drawer4" | "open" | "sink" | "appliance";
+export type WallKind = "door" | "door2" | "glass" | "open" | "lift" | "appliance";
+export type TallKind = "pantry" | "ovenTower";
+/** Appliances that go in a base "appliance space". */
+export type BaseApplianceId = "oven" | "cooker" | "dishwasher" | "microwave";
+export type HobId = "gas60" | "gas90" | "induction60" | "induction90";
+export type HoodId = "chimney60" | "chimney90" | "hidden" | "island";
+export type PlannerFridgeId = "integrated" | "freestanding";
+export type GlassType = "clear" | "frosted" | "fluted" | "smoked";
+export type FrameId = "black" | "bronze" | "gold";
+export type SinkSize = "single60" | "single80" | "double100" | "double120";
+export type SinkMaterial = "steel" | "granite";
+export type TapId = "chrome" | "black" | "gold";
+export type AccessoryId = "pantryPullout" | "bottle" | "magicCorner" | "spice" | "plateRack" | "plateDrawer" | "cutlery" | "bin";
+/** Where an accessory can go. "drawers" = base units with 2-4 drawers. */
+export type AccessoryTarget = "base" | "drawers" | "sink" | "wall" | "pantry" | "corner";
+
+export interface SinkSpec {
+  size: SinkSize;
+  material: SinkMaterial;
+  tap: TapId;
+}
+
+export interface GlassSpec {
+  type: GlassType;
+  frame: FrameId;
+  led: boolean;
+}
+
+/** One cabinet. Widths in cm. Fields that do not apply to its kind are ignored. */
+export interface Unit {
+  /** Stable within its run, e.g. "a3" (from the automatic layout) or "u1700000000". */
+  id: string;
+  w: number;
+  kind: BaseKind | WallKind | TallKind | "corner";
+  /** Base "appliance space". */
+  appliance?: BaseApplianceId;
+  /** Hob on the worktop above this base unit. */
+  hob?: HobId | null;
+  /** Wall "appliance space" (extractor hood), or the island hood. */
+  hood?: HoodId;
+  sink?: SinkSpec;
+  glass?: GlassSpec;
+  accessory?: AccessoryId | null;
+}
+
+/**
+ * Cabinets of one run, once the visitor has edited it. Missing lists use
+ * the automatic layout. `tall` and the corners carry options only.
+ */
+export interface RunCabinets {
+  base?: Unit[];
+  wall?: Unit[];
+  tall?: Unit;
+  cornerStart?: Unit;
+  cornerEnd?: Unit;
+}
+
+/** What the planner offers, in one language (see catalog.ts). */
+export interface PlannerConfig {
+  /** Standard cabinet widths, cm. */
+  widths: number[];
+  /** Widths for narrow pull-outs (bottles, spices), cm. */
+  narrowWidths: number[];
+  base: Option<BaseKind>[];
+  wall: Option<WallKind>[];
+  tall: Option<TallKind>[];
+  appliances: (Option<BaseApplianceId> & { w: number })[];
+  hobs: (Option<HobId> & { w: number; type: "gas" | "induction" })[];
+  hoods: (Option<HoodId> & { w?: number })[];
+  fridges: Option<PlannerFridgeId>[];
+  glass: Option<GlassType>[];
+  frames: (Option<FrameId> & { color: string })[];
+  sinks: (Option<SinkSize> & { w: number; bowls: 1 | 2 })[];
+  sinkMaterials: Option<SinkMaterial>[];
+  taps: (Option<TapId> & { color: string })[];
+  accessories: (Option<AccessoryId> & { on: AccessoryTarget[]; widths?: number[] })[];
+}
+
 export interface KitchenConfiguratorConfig {
   layouts: LayoutOption[];
   wallLength: { min: number; max: number; step: number };
@@ -301,6 +388,8 @@ export interface KitchenConfiguratorConfig {
   dimensions?: Partial<Dimensions>;
   /** Every interface string, in the page language. */
   text: ConfiguratorText;
+  /** Cabinet-by-cabinet planner options. Without it the planner is off. */
+  planner?: PlannerConfig;
 }
 
 /** What the configurator needs to send a design to WhatsApp. */

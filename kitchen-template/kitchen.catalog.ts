@@ -5,6 +5,7 @@
  */
 import type { KitchenConfiguratorConfig } from "@/components/kitchen-configurator/types";
 import type { Lang, Localized } from "@/lib/brand-types";
+import { plannerFor } from "@/catalog";
 import { dictionary } from "@/i18n";
 
 /** The configurator config with every `label` / `hint` in both languages. */
@@ -14,7 +15,7 @@ type Bilingual<T> = T extends readonly (infer U)[]
     ? { [K in keyof T]: K extends "label" | "hint" ? Localized : Bilingual<T[K]> }
     : T;
 
-type Catalog = Bilingual<Omit<KitchenConfiguratorConfig, "text" | "dimensions">>;
+type Catalog = Bilingual<Omit<KitchenConfiguratorConfig, "text" | "dimensions" | "planner">>;
 
 const L = (en: string, ar: string): Localized => ({ en, ar });
 
@@ -357,7 +358,14 @@ function pickLang<T>(value: Bilingual<T>, lang: Lang): T {
   return value as T;
 }
 
-/** The configurator config for one language, interface text included. */
-export function catalogFor(lang: Lang): KitchenConfiguratorConfig {
-  return { ...pickLang<Omit<KitchenConfiguratorConfig, "text" | "dimensions">>(catalog, lang), text: dictionary(lang).configurator };
+/**
+ * The configurator config for one language: this catalogue, the interface
+ * text and the cabinet planner (catalog.ts) minus the options the brand hides.
+ */
+export function catalogFor(lang: Lang, plannerHide: readonly string[] = []): KitchenConfiguratorConfig {
+  return {
+    ...pickLang<Omit<KitchenConfiguratorConfig, "text" | "dimensions" | "planner">>(catalog, lang),
+    text: dictionary(lang).configurator,
+    planner: plannerFor(lang, plannerHide),
+  };
 }

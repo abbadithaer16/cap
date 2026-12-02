@@ -60,7 +60,7 @@ export function Hero({ lang }: { lang: Lang }) {
           )}
         </div>
         <HeroPreview
-          config={catalogFor(lang)}
+          config={catalogFor(lang, brand.planner?.hide)}
           poster={poster ? { src: poster.src, srcSet: poster.srcSet, width: poster.width, height: poster.height } : null}
           labels={{ alt: hero.posterAlt, caption: hero.posterCaption, hint: hero.previewHint, link: hero.previewLink }}
           designHref={localePath(lang, "/design/")}

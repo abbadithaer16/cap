@@ -54,6 +54,11 @@ export interface BrandConfig {
   partners?: string[];
   /** Link-preview image (1200 x 630) inside `public/`. */
   ogImage?: string;
+  /**
+   * Cabinet planner: options to hide for this brand, as "<group>.<id>" keys
+   * from catalog.ts, e.g. ["glass.smoked", "accessory.bin", "width.45"].
+   */
+  planner?: { hide?: string[] };
   city: Localized;
   /** Street and area, without the city. */
   address: Localized;

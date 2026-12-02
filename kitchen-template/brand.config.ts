@@ -89,6 +89,9 @@ const brand = {
 
   ogImage: "/og.jpg",
 
+  // Cabinet planner options to hide (keys from catalog.ts). Alman offers everything.
+  planner: { hide: [] },
+
   gallery: "/brands/alman/gallery",
 
   // Closest match in the 3D designer for each project photo.
