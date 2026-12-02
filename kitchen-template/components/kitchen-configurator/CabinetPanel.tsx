@@ -37,12 +37,15 @@ export function CabinetPanel(props: CabinetPanelProps) {
   const { info, planner, text, error, idPrefix, onEdit } = props;
   const t = text.planner;
   const { unit, sel } = info;
-  const isFree = unit.kind === "filler";
+  // Free space only exists in base / wall lists (the fridge panel has no cabinet of its own).
+  const isFree = (sel.zone === "base" || sel.zone === "wall") && unit.kind === "filler";
   const zone = sel.run === "island" ? t.zones.island : isFree ? t.zones.free : sel.zone === "cornerStart" || sel.zone === "cornerEnd" ? t.zones.corner : t.zones[sel.zone as "base" | "wall" | "tall" | "fridge"];
   const inList = sel.zone === "base" || sel.zone === "wall";
   const base = sel.zone === "base";
   const title = inList ? `${zone} · ${fmt(unit.w)} ${t.cm}` : zone;
-  const lockedWidth = unit.kind === "sink" ? t.widthFollowsSink : base && unit.kind === "appliance" ? t.widthFollowsAppliance : null;
+  const chimney = unit.hood === "chimney60" || unit.hood === "chimney90";
+  const lockedWidth =
+    unit.kind === "sink" ? t.widthFollowsSink : (base && unit.kind === "appliance") || (!base && unit.kind === "appliance" && chimney) ? t.widthFollowsAppliance : null;
 
   // Type change: keep the width, set the defaults a kind needs.
   const setKind = (kind: Unit["kind"]) =>
@@ -131,6 +134,9 @@ export function CabinetPanel(props: CabinetPanelProps) {
         </section>
         {unit.kind === "glass" && <GlassOptions {...props} />}
         {unit.kind === "sink" && <SinkOptions {...props} />}
+        {base && unit.kind === "appliance" && <ApplianceOptions {...props} />}
+        {base && HOB_KINDS.has(unit.kind) && unit.appliance !== "cooker" && unit.appliance !== "dishwasher" && <HobOptions {...props} />}
+        {sel.zone === "wall" && unit.kind === "appliance" && <HoodOptions {...props} />}
         {unit.id !== END_ID && (
           <button
             type="button"
@@ -258,5 +264,89 @@ function SinkOptions({ info, planner, text, idPrefix, onEdit, error }: CabinetPa
         </div>
       </fieldset>
     </div>
+  );
+}
+
+/** Base cabinets that can carry a hob. */
+const HOB_KINDS = new Set<Unit["kind"]>(["door", "door2", "drawer2", "drawer3", "drawer4", "open", "appliance"]);
+
+/** Base "appliance space": oven, cooker, dishwasher or microwave; the cabinet takes its width. */
+function ApplianceOptions({ info, planner, text, idPrefix, onEdit, error }: CabinetPanelProps) {
+  const island = info.sel.run === "island";
+  // A freestanding cooker has its own top, so it cannot stand under an island worktop.
+  const options = planner.appliances.filter((a) => !(island && a.id === "cooker"));
+  return (
+    <section className="space-y-2.5">
+      <SectionTitle>{text.planner.appliance}</SectionTitle>
+      <Chips
+        name={`${idPrefix}-appliance`}
+        options={options}
+        value={info.unit.appliance ?? "oven"}
+        onChange={(v) =>
+          onEdit((u) => ({
+            ...u,
+            appliance: v,
+            w: planner.appliances.find((a) => a.id === v)?.w ?? u.w,
+            hob: v === "cooker" || v === "dishwasher" ? null : u.hob,
+          }))
+        }
+      />
+      <FitMessage error={error} free={info.free} text={text} />
+    </section>
+  );
+}
+
+/** Hob on the worktop above this cabinet. A 90 cm hob needs a 90 cm cabinet. */
+function HobOptions({ info, planner, text, idPrefix, onEdit }: CabinetPanelProps) {
+  const t = text.planner;
+  const island = info.sel.run === "island";
+  const options = [{ id: "none", label: t.none }, ...planner.hobs];
+  const hob = info.unit.hob;
+  return (
+    <div className="space-y-5">
+      <section className="space-y-2.5">
+        <SectionTitle>{t.hob}</SectionTitle>
+        <Chips
+          name={`${idPrefix}-hob`}
+          options={options}
+          value={hob ?? "none"}
+          onChange={(v) =>
+            onEdit((u) => {
+              if (v === "none") return { ...u, hob: null };
+              const need = planner.hobs.find((h) => h.id === v)?.w ?? 60;
+              return { ...u, hob: v as Unit["hob"], w: Math.max(u.w, need), hood: island ? (u.hood ?? "island") : u.hood };
+            })
+          }
+        />
+      </section>
+      {island && hob && planner.hoods.some((h) => h.id === "island") && (
+        <section className="space-y-2.5">
+          <SectionTitle>{t.hood}</SectionTitle>
+          <Chips
+            name={`${idPrefix}-island-hood`}
+            options={[...planner.hoods.filter((h) => h.id === "island"), { id: "none", label: t.none }]}
+            value={info.unit.hood === "island" ? "island" : "none"}
+            onChange={(v) => onEdit((u) => ({ ...u, hood: v === "island" ? "island" : undefined }))}
+          />
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Wall "hood space": chimney 60 / 90 (the cabinet takes its width) or hidden in a cabinet. */
+function HoodOptions({ info, planner, text, idPrefix, onEdit, error }: CabinetPanelProps) {
+  const options = planner.hoods.filter((h) => h.id !== "island");
+  return (
+    <section className="space-y-2.5">
+      <SectionTitle>{text.planner.hood}</SectionTitle>
+      <Chips
+        name={`${idPrefix}-hood`}
+        options={options}
+        value={info.unit.hood ?? "hidden"}
+        onChange={(v) => onEdit((u) => ({ ...u, hood: v, w: planner.hoods.find((h) => h.id === v)?.w ?? u.w }))}
+      />
+      <FitMessage error={error} free={info.free} text={text} />
+    </section>
   );
 }

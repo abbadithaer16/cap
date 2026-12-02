@@ -300,6 +300,10 @@ export interface ConfiguratorText {
     sinkSize: string;
     sinkMaterial: string;
     tap: string;
+    appliance: string;
+    hob: string;
+    hood: string;
+    none: string;
   };
   /** "Start from one of our kitchens" strip above the 3D view. */
   startTitle: string;

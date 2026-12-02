@@ -21,7 +21,7 @@ import { ISLAND_DEPTH, ISLAND_OVERHANG, fridgeFit, islandSlot } from "./fit";
 import { END_ID, MIN_FREE_PICK, baseSpan, islandUnits, place, runDefs, runUnits, selectionKey, wallSpan } from "./layout";
 import type { PlacedUnit, RunDef, Selection } from "./layout";
 import { DEFAULT_SINK } from "./layout";
-import type { Dimensions, DoorStyleId, FrameId, GlassType, HandleTypeId, KitchenState, SinkSize, SinkSpec, TapId, Unit } from "./types";
+import type { Dimensions, DoorStyleId, FrameId, GlassType, HandleTypeId, HobId, KitchenState, SinkSize, SinkSpec, TapId, Unit } from "./types";
 
 export type Zone = "upper" | "lower" | "island";
 
@@ -254,7 +254,8 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
   if (island) {
     const L = island.length;
     const zTopCenter = island.z0 + (seated ? (ISLAND_DEPTH + ISLAND_OVERHANG) / 2 : ISLAND_DEPTH / 2);
-    if (state.pendant !== "none") {
+    const islandHood = islandUnits(state, dims).some((u) => u.hob && u.hood === "island");
+    if (state.pendant !== "none" && !islandHood) {
       for (let i = 0; i < island.pendants; i++) {
         const x = island.x0 + (L * (i + 0.5)) / island.pendants;
         anchors.pendants.push({ x, y: top + 78, z: zTopCenter, rotY: 0 });
@@ -481,11 +482,13 @@ function buildRun(
 
   // Carcass (hollow where a cabinet is open-fronted), plinth and gola channel, around the fridge.
   const openCuts = units.base.filter((p) => p.unit.kind === "open").map((p): [number, number] => [p.u0, p.u1]);
-  for (const [a, c] of pieces(s, e, [...fridgeCut, ...openCuts])) {
+  // A freestanding cooker stands in a gap: no carcass, plinth or worktop there.
+  const cookerCuts = units.base.filter((p) => isCooker(p.unit)).map((p): [number, number] => [p.u0, p.u1]);
+  for (const [a, c] of pieces(s, e, [...fridgeCut, ...openCuts, ...cookerCuts])) {
     b.box(m, "carcass", a, c, dims.plinth, baseTop, 0, D - FRONT_T);
     if (gola) b.box(m, "gola", a, c, doorTop + 0.3, baseTop - 0.3, D - FRONT_T, D - FRONT_T + 0.6);
   }
-  for (const [a, c] of pieces(s, e, fridgeCut)) b.box(m, "carcass", a, c, 0, dims.plinth, 0, D - 5);
+  for (const [a, c] of pieces(s, e, [...fridgeCut, ...cookerCuts])) b.box(m, "carcass", a, c, 0, dims.plinth, 0, D - 5);
 
   // Blind corners: no front of their own, but they can be tapped (corner fittings).
   if (run.cornerStart) pushPick(out.picks, m, run.angle, sel("cornerStart"), s, s + D, 0, baseTop, 0, D);
@@ -513,7 +516,7 @@ function buildRun(
   let [w0, w1] = run.worktop;
   if (run.exposedStart && !fridgeAtStart) w0 -= PANEL_T + 1;
   if (run.exposedEnd && !run.tall && !fridgeAtEnd) w1 += PANEL_T + 1;
-  for (const [a, c] of pieces(w0, w1, fridgeCut)) b.box(m, "worktop", a, c, baseTop, top, 0, D + 2);
+  for (const [a, c] of pieces(w0, w1, [...fridgeCut, ...cookerCuts])) b.box(m, "worktop", a, c, baseTop, top, 0, D + 2);
   for (const [a, c] of pieces(run.splash[0], run.splash[1], fridgeCut)) b.box(m, "splash", a, c, top, dims.wallBottom, 0, 1);
 
   // End panels on exposed ends.
@@ -554,7 +557,9 @@ function buildRun(
 
   if (run.tall) {
     b.zone = "lower";
-    buildTall(b, m, run.tall, dims, run.exposedEnd ? "start" : "end", dims.wallBottom);
+    const side: Side = run.exposedEnd ? "start" : "end";
+    if (units.extras?.tall?.kind === "ovenTower") buildOvenTower(b, m, run.tall, dims, side);
+    else buildTall(b, m, run.tall, dims, side, dims.wallBottom);
     pushPick(out.picks, m, run.angle, sel("tall"), run.tall[0], run.tall[1], 0, dims.tallHeight, 0, D);
   }
   if (run.fridge) {
@@ -586,7 +591,10 @@ function buildBaseUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, 
       b.doors(m, u0, u1, doorBottom, doorTop, D, side, "base", u1 - u0 >= 80 ? 2 : 1);
       break;
     case "appliance":
-      buildOven(b, m, u0, u1, dims, doorBottom, doorTop);
+      if (unit.appliance === "cooker") buildCooker(b, m, u0, u1, dims, D);
+      else if (unit.appliance === "dishwasher") buildDishwasher(b, m, u0, u1, doorBottom, doorTop, D);
+      else if (unit.appliance === "microwave") buildMicrowave(b, m, u0, u1, doorBottom, doorTop, D);
+      else buildOven(b, m, u0, u1, dims, doorBottom, doorTop);
       break;
     case "drawer2":
     case "drawer3":
@@ -599,7 +607,7 @@ function buildBaseUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, 
     default:
       b.doors(m, u0, u1, doorBottom, doorTop, D, side, "base", 1);
   }
-  if (unit.hob && unit.kind !== "sink") buildHob(b, m, u0, u1, dims);
+  if (unit.hob && unit.kind !== "sink" && !isCooker(unit)) buildHob(b, m, u0, u1, dims, unit.hob, D);
 }
 
 /** One wall cabinet. */
@@ -610,6 +618,11 @@ function buildWallUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, 
   const y0 = b.handle === "gola" ? wb - 2.5 : wb + 0.2;
   if (unit.kind === "open") {
     b.hollow(m, u0, u1, wb, wt, WD - 0.5, [wb + dims.wallHeight / 2]);
+    return;
+  }
+  if (unit.kind === "appliance" && (unit.hood === "chimney60" || unit.hood === "chimney90")) {
+    // Chimney hood: steel canopy and a stack up to the ceiling.
+    buildChimneyHood(b, m, (u0 + u1) / 2, Math.min(u1 - u0, unit.hood === "chimney90" ? 90 : 60) - 1, wb + 2, dims.ceiling, 50);
     return;
   }
   if (unit.kind === "appliance") {
@@ -674,6 +687,39 @@ function buildTall(b: Builder, m: Matrix4, [t0, t1]: [number, number], dims: Dim
   }
 }
 
+/** Tall cabinet with a built-in oven 60 and a microwave above it, doors below and on top. */
+function buildOvenTower(b: Builder, m: Matrix4, [t0, t1]: [number, number], dims: Dimensions, side: Side) {
+  const D = dims.baseDepth;
+  const H = dims.tallHeight;
+  b.zone = "lower";
+  b.box(m, "carcass", t0, t1, 0, dims.plinth, 0, D - 5);
+  b.box(m, "carcass", t0 + PANEL_T, t1 - PANEL_T, dims.plinth, H - PANEL_T, 0, D - FRONT_T);
+  b.box(m, "front", t0, t0 + PANEL_T, 0, H, 0, D);
+  b.box(m, "front", t1 - PANEL_T, t1, 0, H, 0, D);
+  b.box(m, "front", t0 + PANEL_T, t1 - PANEL_T, H - PANEL_T, H, 0, D - FRONT_T);
+  const u0 = t0 + PANEL_T;
+  const u1 = t1 - PANEL_T;
+  const ovenBottom = 80;
+  const ovenTop = 140;
+  const mwTop = 179;
+  b.front(m, u0 + GAP, u1 - GAP, dims.plinth + 0.5, ovenBottom - 0.4, D);
+  // Oven
+  b.box(m, "steel", u0 + GAP, u1 - GAP, ovenBottom, ovenTop, D - FRONT_T, D - 0.2);
+  b.box(m, "glass", u0 + 2.5, u1 - 2.5, ovenBottom + 2, ovenTop - 13, D - 0.2, D + 0.6);
+  b.box(m, "glass", u0 + 2.5, u1 - 2.5, ovenTop - 8, ovenTop - 2.5, D - 0.2, D + 0.3);
+  b.cyl(m, "steel", "u", [(u0 + u1) / 2, ovenTop - 10.5, D + 2.6], 0.7, u1 - u0 - 14);
+  // Microwave
+  b.box(m, "steel", u0 + GAP, u1 - GAP, ovenTop + 0.4, mwTop, D - FRONT_T, D - 0.2);
+  b.box(m, "glass", u0 + 2.5, u1 - 13, ovenTop + 3, mwTop - 3, D - 0.2, D + 0.5);
+  b.box(m, "glass", u1 - 11, u1 - 3, ovenTop + 3, mwTop - 3, D - 0.2, D + 0.3);
+  b.front(m, u0 + GAP, u1 - GAP, mwTop + 0.4, H - PANEL_T - 0.2, D);
+  if (b.handle !== "gola") {
+    const hu = side === "end" ? u1 - 4 : u0 + 4;
+    b.handleAt(m, hu, ovenBottom - 12, D, "y", 20);
+    b.handleAt(m, hu, mwTop + 10, D, "y", 16);
+  }
+}
+
 /** Side-by-side stainless fridge (90 x 180) in a housing with a bridge unit above. */
 function buildSteelFridge(b: Builder, m: Matrix4, [a, c]: [number, number], dims: Dimensions) {
   const D = dims.baseDepth;
@@ -717,19 +763,77 @@ function buildOven(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensi
   for (const du of [-(u1 - u0 - 16) / 2, (u1 - u0 - 16) / 2]) b.cyl(m, "steel", "v", [cu + du, doorTop - 10.5, D + 1.2], 0.45, 2.8);
 }
 
-/** Gas hob on the worktop: black glass with four burners. */
-function buildHob(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensions) {
-  const D = dims.baseDepth;
+const isCooker = (u: Unit) => u.kind === "appliance" && u.appliance === "cooker";
+
+/** Hob on the worktop: gas (burners) or induction (zones), 60 or 90 cm, centred on the cabinet. */
+function buildHob(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensions, hob: HobId, D: number) {
   const top = dims.baseHeight + dims.worktop;
   const cu = (u0 + u1) / 2;
-  const w = Math.min(58, u1 - u0 - 2);
+  const wide = hob === "gas90" || hob === "induction90";
+  const w = Math.min(wide ? 88 : 58, u1 - u0 - 2);
   b.box(m, "glass", cu - w / 2, cu + w / 2, top, top + 0.6, 6, D - 4);
-  for (const du of [-12, 12]) {
-    for (const v of [18, 42]) {
-      b.cyl(m, "gola", "y", [cu + du, top + 0.8, v], 5.5, 0.4, 20);
-      b.cyl(m, "steel", "y", [cu + du, top + 1.2, v], 3, 0.8, 16);
+  // Burner / zone centres: four in a square, or five with a large one in the middle.
+  const spots: [number, number, number][] = wide
+    ? [[-30, 18, 4.5], [-30, 42, 5.5], [0, 30, 7.5], [30, 18, 5.5], [30, 42, 4.5]]
+    : [[-12, 18, 5.5], [-12, 42, 4.5], [12, 18, 4.5], [12, 42, 5.5]];
+  const gas = hob === "gas60" || hob === "gas90";
+  for (const [du, v, r] of spots) {
+    if (gas) {
+      b.cyl(m, "gola", "y", [cu + du, top + 0.8, v], r + 1, 0.4, 20);
+      b.cyl(m, "steel", "y", [cu + du, top + 1.2, v], r * 0.55, 0.8, 16);
+    } else {
+      // Induction: a thin grey ring printed on the glass.
+      b.cyl(m, "gola", "y", [cu + du, top + 0.62, v], r + 3, 0.04, 28);
+      b.cyl(m, "glass", "y", [cu + du, top + 0.66, v], r + 2.4, 0.04, 28);
     }
   }
+  if (!gas) b.box(m, "gola", cu - 8, cu + 8, top + 0.6, top + 0.64, D - 9, D - 7);
+}
+
+/** Freestanding cooker, 90 cm: steel body, oven door, knobs and a five-burner top. */
+function buildCooker(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensions, D: number) {
+  const top = dims.baseHeight + dims.worktop;
+  const a = u0 + 0.3;
+  const c = u1 - 0.3;
+  const cu = (u0 + u1) / 2;
+  b.box(m, "steel", a, c, 1.5, top - 1, 2, D - 1);
+  b.box(m, "gola", a, c, 0, 1.5, 6, D - 6);
+  // Oven door (black glass), handle and the knob strip.
+  b.box(m, "glass", a + 3, c - 3, 14, top - 18, D - 1, D);
+  b.cyl(m, "steel", "u", [cu, top - 21, D + 2.5], 0.8, c - a - 16);
+  for (const du of [-(c - a - 18) / 2, (c - a - 18) / 2]) b.cyl(m, "steel", "v", [cu + du, top - 21, D + 1], 0.5, 3);
+  for (let k = 0; k < 6; k++) b.cyl(m, "gola", "v", [a + 9 + (k * (c - a - 18)) / 5, top - 8, D + 0.8], 1.9, 2.2, 14);
+  // Top: black enamel with five burners.
+  b.box(m, "glass", a, c, top - 1, top + 0.4, 2, D - 1);
+  for (const [du, v, r] of [[-28, 16, 4.5], [-28, 40, 5.5], [0, 28, 7.5], [28, 16, 5.5], [28, 40, 4.5]] as const) {
+    b.cyl(m, "gola", "y", [cu + du, top + 0.6, v], r + 1, 0.4, 20);
+    b.cyl(m, "steel", "y", [cu + du, top + 1, v], r * 0.55, 0.8, 16);
+  }
+}
+
+/** Semi-integrated dishwasher: cabinet front with a steel control strip on top. */
+function buildDishwasher(b: Builder, m: Matrix4, u0: number, u1: number, doorBottom: number, doorTop: number, D: number) {
+  b.front(m, u0 + GAP, u1 - GAP, doorBottom, doorTop - 9, D);
+  b.box(m, "steel", u0 + GAP, u1 - GAP, doorTop - 8.6, doorTop, D - FRONT_T, D);
+  b.box(m, "glass", u0 + 6, u0 + 16, doorTop - 6, doorTop - 3, D, D + 0.2);
+  if (b.handle !== "gola") b.handleAt(m, (u0 + u1) / 2, doorTop - 14, D, "u", Math.min(32, (u1 - u0) * 0.45));
+}
+
+/** Built-in microwave at the top of the cabinet, a drawer below. */
+function buildMicrowave(b: Builder, m: Matrix4, u0: number, u1: number, doorBottom: number, doorTop: number, D: number) {
+  const split = doorTop - 39;
+  b.drawers(m, u0, u1, doorBottom, split - 0.4, D, [1]);
+  b.box(m, "steel", u0 + GAP, u1 - GAP, split, doorTop, D - FRONT_T, D - 0.2);
+  b.box(m, "glass", u0 + 2.5, u1 - 13, split + 3, doorTop - 3, D - 0.2, D + 0.5);
+  b.box(m, "glass", u1 - 11, u1 - 3, split + 3, doorTop - 3, D - 0.2, D + 0.3);
+}
+
+/** Chimney hood: steel canopy at `y0`, then a stack to the ceiling. */
+function buildChimneyHood(b: Builder, m: Matrix4, cu: number, w: number, y0: number, ceiling: number, depth: number) {
+  b.box(m, "steel", cu - w / 2, cu + w / 2, y0, y0 + 6, 0, depth);
+  b.box(m, "steel", cu - w / 2 + 4, cu + w / 2 - 4, y0 + 6, y0 + 16, 0, depth - 12);
+  b.box(m, "glass", cu - w / 2 + 3, cu + w / 2 - 3, y0 - 0.2, y0, 4, depth - 4);
+  b.box(m, "steel", cu - 13, cu + 13, y0 + 16, ceiling, 0, 25);
 }
 
 /**
@@ -795,6 +899,16 @@ function buildIsland(
   }
   const top = baseTop + dims.worktop;
   b.box(m, "worktop", -PANEL_T - 2, L + PANEL_T + 2, baseTop, top, seated ? -ISLAND_OVERHANG : -2, Dp + 2);
+  // Island hood over a hob on the island: a ceiling-hung canopy.
+  for (const p of placed) {
+    if (!p.unit.hob || p.unit.hood !== "island") continue;
+    const cu = (p.u0 + p.u1) / 2;
+    const w = Math.min(90, Math.max(60, p.u1 - p.u0));
+    b.box(m, "steel", cu - w / 2, cu + w / 2, top + 68, top + 74, Dp / 2 - 28, Dp / 2 + 28);
+    b.box(m, "steel", cu - w / 2 + 6, cu + w / 2 - 6, top + 74, top + 86, Dp / 2 - 22, Dp / 2 + 22);
+    b.box(m, "glass", cu - w / 2 + 4, cu + w / 2 - 4, top + 67.8, top + 68, Dp / 2 - 24, Dp / 2 + 24);
+    b.box(m, "steel", cu - 13, cu + 13, top + 86, dims.ceiling, Dp / 2 - 13, Dp / 2 + 13);
+  }
 }
 
 /* ------------------------------------------------------------------ */

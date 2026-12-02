@@ -680,7 +680,11 @@ function collectFitPoints(plan: KitchenPlan): Float32Array {
     const pos = plan.geometries[key]?.getAttribute("position");
     if (!pos) continue;
     const stride = Math.max(1, Math.ceil(pos.count / 3000));
-    for (let i = 0; i < pos.count; i += stride) out.push(pos.getX(i) / 100, pos.getY(i) / 100, pos.getZ(i) / 100);
+    for (let i = 0; i < pos.count; i += stride) {
+      // Chimney stacks run up to the ceiling: frame the cabinets, not the stacks.
+      if (pos.getY(i) > 235) continue;
+      out.push(pos.getX(i) / 100, pos.getY(i) / 100, pos.getZ(i) / 100);
+    }
   }
   const a = plan.anchors;
   const around = (p: Placement, r: number, h: number) => {
