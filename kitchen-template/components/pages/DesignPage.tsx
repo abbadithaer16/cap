@@ -14,7 +14,7 @@ export function DesignPage({ lang }: { lang: Lang }) {
   const kitchens: StartKitchen[] = (brand.kitchens ?? []).flatMap((k) => {
     const photo = picture(k.photo);
     if (!photo) return [];
-    return [{ id: k.id, title: k.title[lang], thumb: { src: photo.src, srcSet: photo.srcSet }, state: k.design }];
+    return [{ id: k.id, title: k.title[lang], thumb: { src: photo.src, srcSet: photo.srcSet }, state: k.design, planner: k.planner }];
   });
 
   return (

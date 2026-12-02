@@ -307,6 +307,35 @@ export interface ConfiguratorText {
     accessory: string;
     open: string;
     close: string;
+    /** Short words for the WhatsApp summary. {n} = number of drawers. */
+    msg: {
+      cabinets: string;
+      base: string;
+      wall: string;
+      tall: string;
+      door: string;
+      door2: string;
+      drawers: string;
+      open: string;
+      sink: string;
+      /** "{c} tap", {c} = tap colour. */
+      tap: string;
+      glass: string;
+      /** "{c} frame", {c} = frame colour. */
+      frame: string;
+      lift: string;
+      hood: string;
+      oven: string;
+      cooker: string;
+      dishwasher: string;
+      microwave: string;
+      pantry: string;
+      tower: string;
+      fridge: string;
+      glassTitle: string;
+      appliances: string;
+      accessories: string;
+    };
   };
   /** "Start from one of our kitchens" strip above the 3D view. */
   startTitle: string;
@@ -448,6 +477,21 @@ export interface BrandInfo {
   logo?: string;
 }
 
+/**
+ * Cabinet options a brand kitchen starts with, on top of the automatic
+ * layout. Only choices that keep every cabinet's width are offered.
+ */
+export interface PlannerStyle {
+  /** Glass doors on wall cabinets: the two ends of each wall, every wall cabinet on the main wall, or all. */
+  glassUppers?: { where: "ends" | "main" | "all"; glass: GlassSpec };
+  /** Hood above the hob ("chimney60" or "hidden"; the hood space is 60 cm). */
+  hood?: Extract<HoodId, "chimney60" | "hidden">;
+  /** Sink material and tap colour (the sink size and width stay). */
+  sink?: { material?: SinkMaterial; tap?: TapId };
+  /** What the tall cabinet holds, where the layout has one. */
+  tall?: TallKind;
+}
+
 /** A finished kitchen the visitor can start from (photo + closest design). */
 export interface StartKitchen {
   id: string;
@@ -455,4 +499,6 @@ export interface StartKitchen {
   thumb: { src: string; srcSet?: string };
   /** Options to apply; layout and wall lengths are kept. */
   state: Partial<KitchenState>;
+  /** Cabinet options (glass, hood, sink, tall cabinet). */
+  planner?: PlannerStyle;
 }

@@ -1,6 +1,7 @@
 import { colorName, findColor } from "./defaults";
 import { TABLE_CHAIRS, islandSlot } from "./fit";
-import type { ColorTarget, ConfiguratorText, Dimensions, KitchenConfiguratorConfig, KitchenState, WhatsAppTarget } from "./types";
+import { DEFAULT_SINK, islandUnits, runDefs, runUnits } from "./layout";
+import type { ColorTarget, ConfiguratorText, Dimensions, KitchenConfiguratorConfig, KitchenState, Unit, WhatsAppTarget } from "./types";
 
 const WALL_COUNT = { I: 1, L: 2, U: 3 } as const;
 
@@ -99,8 +100,111 @@ export function makeReference(prefix = "REF") {
 }
 
 /**
+ * Cabinet lines for the message: each wall's base, wall and tall cabinets in
+ * order ("60 door | 60 drawers ×3 + Gas 60 | …"), then the island, then
+ * totals of glass cabinets, appliances and accessories. Empty without a planner.
+ */
+export function plannerLines(state: KitchenState, config: KitchenConfiguratorConfig, text: ConfiguratorText, dims: Dimensions): string[] {
+  const p = config.planner;
+  if (!p) return [];
+  const t = text.planner.msg;
+  const sep = text.separator;
+  const lbl = <T extends { id: string; label: string }>(list: T[], id: string | null | undefined) => (id ? (list.find((o) => o.id === id)?.label ?? id) : "");
+  const w = (u: Unit) => String(Math.round(u.w));
+  const counts = { glass: new Map<string, number>(), appliances: new Map<string, number>(), accessories: new Map<string, number>() };
+  // Totals start with a capital ("Oven ×2"); no effect on Arabic.
+  const add = (map: Map<string, number>, key: string) => {
+    const k = key.charAt(0).toUpperCase() + key.slice(1);
+    map.set(k, (map.get(k) ?? 0) + 1);
+  };
+  /** Accessory name, counted ("Bottle pull-out 20"); empty when there is none. */
+  const accessory = (u: Unit) => {
+    if (!u.accessory) return "";
+    const name = lbl(p.accessories, u.accessory);
+    const full = u.accessory === "bottle" || u.accessory === "spice" ? `${name} ${w(u)}` : name;
+    add(counts.accessories, full);
+    return full;
+  };
+  const acc = (u: Unit) => (u.accessory ? ` + ${accessory(u)}` : "");
+  const hob = (u: Unit) => {
+    if (!u.hob) return "";
+    add(counts.appliances, lbl(p.hobs, u.hob));
+    if (u.hood !== "island") return ` + ${lbl(p.hobs, u.hob)}`;
+    add(counts.appliances, lbl(p.hoods, "island"));
+    return ` + ${lbl(p.hobs, u.hob)} + ${lbl(p.hoods, "island")}`;
+  };
+
+  const base = (u: Unit): string => {
+    const drawers = { drawer2: 2, drawer3: 3, drawer4: 4 }[u.kind as "drawer2"];
+    if (drawers) return `${w(u)} ${t.drawers.replace("{n}", String(drawers))}${hob(u)}${acc(u)}`;
+    if (u.kind === "sink") {
+      const s = u.sink ?? DEFAULT_SINK;
+      return `${w(u)} ${t.sink} (${lbl(p.sinks, s.size)}${sep}${lbl(p.sinkMaterials, s.material)}${sep}${t.tap.replace("{c}", lbl(p.taps, s.tap))})${acc(u)}`;
+    }
+    if (u.kind === "appliance") {
+      const a = u.appliance ?? "oven";
+      const name = { oven: t.oven, cooker: t.cooker, dishwasher: t.dishwasher, microwave: t.microwave }[a];
+      add(counts.appliances, a === "cooker" ? lbl(p.appliances, "cooker") : name);
+      return `${w(u)} ${name}${hob(u)}`;
+    }
+    const name = u.kind === "door2" ? t.door2 : u.kind === "open" ? t.open : t.door;
+    return `${w(u)} ${name}${hob(u)}${acc(u)}`;
+  };
+  const wall = (u: Unit): string => {
+    if (u.kind === "glass") {
+      const g = u.glass ?? { type: "clear", frame: "black", led: false };
+      const spec = `${lbl(p.glass, g.type)}${sep}${t.frame.replace("{c}", lbl(p.frames, g.frame))}${g.led ? `${sep}LED` : ""}`;
+      add(counts.glass, spec);
+      return `${w(u)} ${t.glass}${acc(u)}`;
+    }
+    if (u.kind === "appliance") {
+      // Chimney hoods are named in full ("Chimney hood 90"); a hidden one reads "hood (hidden in a cabinet)".
+      const chimney = u.hood === "chimney60" || u.hood === "chimney90";
+      const hood = chimney ? lbl(p.hoods, u.hood) : `${t.hood} (${lbl(p.hoods, u.hood ?? "hidden")})`;
+      add(counts.appliances, hood);
+      return `${w(u)} ${hood}`;
+    }
+    const name = u.kind === "door2" ? t.door2 : u.kind === "open" ? t.open : u.kind === "lift" ? t.lift : t.door;
+    return `${w(u)} ${name}${acc(u)}`;
+  };
+  const real = (list: Unit[]) => list.filter((u) => u.kind !== "filler");
+
+  const lines: string[] = [`*${t.cabinets}*`];
+  runDefs(state, dims).forEach((run, i) => {
+    const units = runUnits(state, run, dims);
+    const name = text.wallLabels[i] ?? text.wallLabels[0];
+    const extras = state.cabinets?.[run.key];
+    // A corner is listed only when it holds something ("Magic corner").
+    const corner = (has: boolean | undefined, u?: Unit) => (has && u?.accessory ? [accessory(u)] : []);
+    const b = [...corner(run.cornerStart, extras?.cornerStart), ...real(units.base).map(base), ...corner(run.cornerEnd, extras?.cornerEnd)];
+    if (b.length) lines.push(`${name} · ${t.base}: ${b.join(" | ")}`);
+    const wl = real(units.wall).map(wall);
+    if (wl.length) lines.push(`${name} · ${t.wall}: ${wl.join(" | ")}`);
+    if (run.tall) {
+      const tall = extras?.tall;
+      if (tall?.kind === "ovenTower") {
+        add(counts.appliances, t.oven);
+        add(counts.appliances, t.microwave);
+      }
+      lines.push(`${name} · ${t.tall}: ${Math.round(run.tall[1] - run.tall[0])} ${tall?.kind === "ovenTower" ? t.tower : t.pantry}${tall ? acc(tall) : ""}`);
+    }
+    if (run.fridge) add(counts.appliances, `${t.fridge} (${lbl(p.fridges, run.fridge.kind === "integrated" ? "integrated" : "freestanding")})`);
+  });
+  if (state.island && islandSlot(state, dims)) {
+    const isl = islandUnits(state, dims);
+    lines.push(`${text.planner.islandName}: ${isl.map(base).join(" | ")}`);
+  }
+  const total = (map: Map<string, number>) => [...map].map(([k, n]) => `${k} ×${n}`).join(" · ");
+  if (counts.glass.size) lines.push(`*${t.glassTitle}:* ${[...counts.glass].map(([k, n]) => `${n} × ${k}`).join(" · ")}`);
+  if (counts.appliances.size) lines.push(`*${t.appliances}:* ${total(counts.appliances)}`);
+  if (counts.accessories.size) lines.push(`*${t.accessories}:* ${total(counts.accessories)}`);
+  return lines;
+}
+
+/**
  * WhatsApp message: the reference first, the brand's opening lines, the
- * visitor's details, then a bold title and one choice per line.
+ * visitor's details, the look (two or three choices per line), then the
+ * cabinets wall by wall and the totals.
  */
 export function buildMessage(
   state: KitchenState,
@@ -116,8 +220,23 @@ export function buildMessage(
   if (details.name?.trim()) about.push(`${t.name}: ${details.name.trim()}`);
   if (details.area?.trim()) about.push(`${t.area}: ${details.area.trim()}`);
   if (details.visit) about.push(`${t.visit}: ${t.visitYes}`);
-  const lines = summarize(state, config, text, dims).map(([k, v]) => `• ${k}: ${v}`);
-  return [...head, whatsapp.intro, ...(about.length ? ["", ...about] : []), "", `*${t.title}*`, ...lines].join("\n");
+  // With the planner, the fridge is listed with the appliances and night mode is just a view.
+  const skip = new Set(config.planner ? [t.fridge, t.night] : [t.night]);
+  const items = summarize(state, config, text, dims).filter(([k]) => !skip.has(k));
+  const look: string[] = [];
+  for (let i = 0; i < items.length; i += 2) {
+    look.push(`• ${items.slice(i, i + 2).map(([k, v]) => `${k}: ${v}`).join(" · ")}`);
+  }
+  const cabinets = plannerLines(state, config, text, dims);
+  return [
+    ...head,
+    whatsapp.intro,
+    ...(about.length ? ["", ...about] : []),
+    "",
+    `*${t.title}*`,
+    ...look,
+    ...(cabinets.length ? ["", ...cabinets] : []),
+  ].join("\n");
 }
 
 export function whatsappUrl(number: string, message: string) {

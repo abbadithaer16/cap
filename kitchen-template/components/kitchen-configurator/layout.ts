@@ -10,7 +10,7 @@
  * space a wider cabinet can take.
  */
 import { FRIDGE_STEEL_SLOT, fridgeFit, islandMaxLength, islandSlot } from "./fit";
-import type { AccessoryTarget, Dimensions, KitchenState, LayoutId, PlannerConfig, RunCabinets, RunKey, SinkSpec, Unit } from "./types";
+import type { AccessoryTarget, Dimensions, KitchenState, LayoutId, PlannerConfig, PlannerStyle, RunCabinets, RunKey, SinkSpec, Unit } from "./types";
 
 export type WallRunKey = Exclude<RunKey, "island">;
 export type Zone = "base" | "wall";
@@ -661,6 +661,64 @@ export function normalizeCabinets(state: KitchenState, dims: Dimensions): { stat
     else reset.push("island");
   }
   return { state: { ...state, cabinets }, reset };
+}
+
+/**
+ * A brand kitchen's cabinet options on top of the automatic layout. Widths
+ * never change, so the result always fits; only the lists it touches are
+ * stored (the rest keep following the walls).
+ */
+export function applyPlannerStyle(state: KitchenState, dims: Dimensions, style: PlannerStyle | undefined, planner: PlannerConfig): KitchenState {
+  if (!style) return state;
+  // Skip anything the brand has hidden in the catalogue.
+  const has = (list: { id: string }[], id: string | undefined) => id === undefined || list.some((o) => o.id === id);
+  const wanted = style.glassUppers;
+  style = {
+    glassUppers:
+      wanted && has(planner.wall, "glass") && has(planner.glass, wanted.glass.type) && has(planner.frames, wanted.glass.frame) ? wanted : undefined,
+    hood: has(planner.hoods, style.hood) ? style.hood : undefined,
+    sink: style.sink && {
+      material: has(planner.sinkMaterials, style.sink.material) ? style.sink.material : undefined,
+      tap: has(planner.taps, style.sink.tap) ? style.sink.tap : undefined,
+    },
+    tall: has(planner.tall, style.tall) ? style.tall : undefined,
+  };
+  if (style.sink) style.sink = Object.fromEntries(Object.entries(style.sink).filter(([, v]) => v)) as PlannerStyle["sink"];
+  let next = state;
+  for (const run of runDefs(state, dims)) {
+    const units = runUnits(next, run, dims);
+    let changed = false;
+    const base = units.base.map((u) => {
+      if (u.kind !== "sink" || !style.sink) return u;
+      changed = true;
+      return { ...u, sink: { ...(u.sink ?? DEFAULT_SINK), ...style.sink } };
+    });
+    if (changed) next = withList(next, run.key, "base", base);
+
+    changed = false;
+    const doors = units.wall.filter((u) => u.kind === "door" || u.kind === "door2");
+    const glassIds = new Set<string>();
+    const g = style.glassUppers;
+    if (g && (g.where === "all" || (g.where === "main" && run.main) || g.where === "ends")) {
+      const pick = g.where === "ends" ? (doors.length > 2 ? [doors[0], doors[doors.length - 1]] : doors.slice(-1)) : doors;
+      for (const u of pick) glassIds.add(u.id);
+    }
+    const wall = units.wall.map((u): Unit => {
+      if (glassIds.has(u.id)) {
+        changed = true;
+        return { ...u, kind: "glass", glass: { ...g!.glass } };
+      }
+      if (u.kind === "appliance" && style.hood && u.w >= 60 - 0.5) {
+        changed = true;
+        return { ...u, hood: style.hood };
+      }
+      return u;
+    });
+    if (changed) next = withList(next, run.key, "wall", wall);
+
+    if (run.tall && style.tall) next = withRunExtra(next, run.key, "tall", { id: "tall", w: round1(run.tall[1] - run.tall[0]), kind: style.tall });
+  }
+  return next;
 }
 
 /** Free main-wall length needed for the steel fridge (re-exported for the panel). */

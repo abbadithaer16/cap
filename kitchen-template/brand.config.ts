@@ -118,6 +118,11 @@ const brand = {
         wallPaint: "light-grey",
         floor: "porcelain-grey",
       },
+      // Black-framed smoked glass with light at the ends, like the lit black glass unit in the photo.
+      planner: {
+        glassUppers: { where: "ends", glass: { type: "smoked", frame: "black", led: true } },
+        sink: { material: "granite", tap: "black" },
+      },
     },
     {
       id: "alman-02",
@@ -140,6 +145,10 @@ const brand = {
         seating: "none",
         wallPaint: "white",
         floor: "porcelain-light",
+      },
+      planner: {
+        glassUppers: { where: "ends", glass: { type: "fluted", frame: "bronze", led: true } },
+        hood: "hidden",
       },
     },
     {
@@ -164,6 +173,10 @@ const brand = {
         wallPaint: "white",
         floor: "porcelain-light",
       },
+      planner: {
+        glassUppers: { where: "ends", glass: { type: "clear", frame: "black", led: true } },
+        tall: "ovenTower",
+      },
     },
     {
       id: "alman-04",
@@ -187,6 +200,11 @@ const brand = {
         wallPaint: "white",
         floor: "porcelain-light",
       },
+      // Gold-framed glass uppers, as in the photo.
+      planner: {
+        glassUppers: { where: "main", glass: { type: "clear", frame: "gold", led: true } },
+        sink: { tap: "gold" },
+      },
     },
     {
       id: "alman-05",
@@ -209,6 +227,10 @@ const brand = {
         seating: "none",
         wallPaint: "beige",
         floor: "porcelain-light",
+      },
+      planner: {
+        hood: "hidden",
+        sink: { tap: "black" },
       },
     },
   ],

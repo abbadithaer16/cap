@@ -1,4 +1,4 @@
-import type { KitchenState } from "@/components/kitchen-configurator/types";
+import type { KitchenState, PlannerStyle } from "@/components/kitchen-configurator/types";
 
 /** The two site languages. English is LTR, Arabic is RTL. */
 export type Lang = "en" | "ar";
@@ -90,6 +90,8 @@ export interface BrandKitchen {
   photo: string;
   title: Localized;
   design: Omit<Partial<KitchenState>, "layout" | "walls">;
+  /** Cabinet options from catalog.ts: glass uppers, hood, sink material and tap, tall cabinet. */
+  planner?: PlannerStyle;
 }
 
 /** Line icons available for services (see components/Services.tsx). */

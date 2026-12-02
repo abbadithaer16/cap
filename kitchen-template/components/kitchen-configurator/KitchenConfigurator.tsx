@@ -11,12 +11,12 @@ import { hasWebGL, isLowPowerDevice, isMobileDevice, prefersReducedMotion } from
 import { fridgeFit, islandSlot } from "./fit";
 import { WhatsAppGlyph } from "./icons";
 import type { KitchenCanvasHandle } from "./KitchenCanvas";
-import { addInSpace, editUnit, normalizeCabinets, parseSelection, removeUnit, selectableKeys, selectedInfo, widthForSpace } from "./layout";
+import { addInSpace, applyPlannerStyle, editUnit, normalizeCabinets, parseSelection, removeUnit, selectableKeys, selectedInfo, widthForSpace } from "./layout";
 import { buildMessage, makeReference, summarize, whatsappUrl } from "./message";
 import { composeSnapshot, downloadBlob } from "./snapshot";
 import { STEP_KEYS, StepContent } from "./Steps";
 import type { TargetChoice } from "./Steps";
-import type { BrandInfo, KitchenConfiguratorConfig, KitchenState, StartKitchen, Unit, WhatsAppTarget } from "./types";
+import type { BrandInfo, Dimensions, KitchenConfiguratorConfig, KitchenState, StartKitchen, Unit, WhatsAppTarget } from "./types";
 
 const KitchenCanvas = dynamic(() => import("./KitchenCanvas"), { ssr: false, loading: () => null });
 
@@ -50,10 +50,15 @@ const fmt = (n: number) => String(Math.round(n * 10) / 10);
 /** Edits that can be undone, at most. */
 const HISTORY = 40;
 
-/** Apply a kitchen's options on top of the current design (layout and walls stay). */
-function withKitchen(s: KitchenState, k: StartKitchen, config: KitchenConfiguratorConfig) {
+/**
+ * Apply a kitchen's options on top of the current design (layout and walls
+ * stay). Cabinets start again from the automatic layout plus the kitchen's
+ * cabinet options.
+ */
+function withKitchen(s: KitchenState, k: StartKitchen, config: KitchenConfiguratorConfig, dims: Dimensions) {
   const { layout: _layout, walls: _walls, ...look } = k.state;
-  return normalizeState({ ...s, ...look, colors: { ...s.colors, ...(look.colors ?? {}) } }, config);
+  const next = normalizeState({ ...s, ...look, colors: { ...s.colors, ...(look.colors ?? {}) }, cabinets: undefined }, config);
+  return config.planner ? applyPlannerStyle(next, dims, k.planner, config.planner) : next;
 }
 
 export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitchens = [], footnote, className = "" }: KitchenConfiguratorProps) {
@@ -108,7 +113,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
     }
     const base = saved ?? normalizeState(config.defaultState, config);
     if (kitchen) {
-      setState(withKitchen(base, kitchen, config));
+      setState(withKitchen(base, kitchen, config, resolveDimensions(config)));
       setActiveKitchen(kitchen.id);
       setFitToken((t) => t + 1);
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -244,7 +249,9 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
   };
 
   const applyKitchen = (k: StartKitchen) => {
-    setState((s) => normalizeCabinets(withKitchen(s, k, config), dims).state);
+    // Undoable: it replaces the visitor's cabinet edits.
+    remember(stateRef.current);
+    setState((s) => withKitchen(s, k, config, dims));
     setActiveKitchen(k.id);
     setFitToken((t) => t + 1);
     setToast(fill(text.startApplied, k.title));
