@@ -5,16 +5,18 @@ import dynamic from "next/dynamic";
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+import { CabinetPanel } from "./CabinetPanel";
 import { normalizeState, resolveDimensions, sanitizeState } from "./defaults";
 import { hasWebGL, isLowPowerDevice, isMobileDevice, prefersReducedMotion } from "./device";
 import { fridgeFit, islandSlot } from "./fit";
 import { WhatsAppGlyph } from "./icons";
 import type { KitchenCanvasHandle } from "./KitchenCanvas";
+import { addInSpace, editUnit, normalizeCabinets, parseSelection, removeUnit, selectableKeys, selectedInfo, widthForSpace } from "./layout";
 import { buildMessage, makeReference, summarize, whatsappUrl } from "./message";
 import { composeSnapshot, downloadBlob } from "./snapshot";
 import { STEP_KEYS, StepContent } from "./Steps";
 import type { TargetChoice } from "./Steps";
-import type { BrandInfo, KitchenConfiguratorConfig, KitchenState, StartKitchen, WhatsAppTarget } from "./types";
+import type { BrandInfo, KitchenConfiguratorConfig, KitchenState, StartKitchen, Unit, WhatsAppTarget } from "./types";
 
 const KitchenCanvas = dynamic(() => import("./KitchenCanvas"), { ssr: false, loading: () => null });
 
@@ -44,6 +46,9 @@ function forcedQuality(): Quality | null {
 }
 
 const fill = (s: string, name: string) => s.replace("{name}", name);
+const fmt = (n: number) => String(Math.round(n * 10) / 10);
+/** Edits that can be undone, at most. */
+const HISTORY = 40;
 
 /** Apply a kitchen's options on top of the current design (layout and walls stay). */
 function withKitchen(s: KitchenState, k: StartKitchen, config: KitchenConfiguratorConfig) {
@@ -78,6 +83,14 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
   const [sendName, setSendName] = useState("");
   const [sendArea, setSendArea] = useState("");
   const [sendVisit, setSendVisit] = useState(false);
+  // Cabinet planner: selected cabinet ("run|zone|id"), error message, undo history.
+  const [selected, setSelected] = useState<string | null>(null);
+  const [panelError, setPanelError] = useState<string | null>(null);
+  const history = useRef<KitchenState[]>([]);
+  const [historySize, setHistorySize] = useState(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [accent, setAccent] = useState("#F5821F");
 
   useEffect(() => {
     // Client-only, once after mount: restore the design, then capability checks.
@@ -100,6 +113,8 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
     } else if (saved) {
       setState(saved);
     }
+    const brandAccent = rootRef.current && getComputedStyle(rootRef.current).getPropertyValue("--brand-accent").trim();
+    if (brandAccent) setAccent(brandAccent);
     setSupport(hasWebGL() ? "ok" : "none");
     setQuality(forcedQuality() ?? (isLowPowerDevice() ? "low" : "high"));
     setMobile(isMobileDevice());
@@ -131,13 +146,100 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
   const view = useMemo(() => ({ state, fitToken }), [state, fitToken]);
   const deferred = useDeferredValue(view);
 
-  const update = useCallback((patch: Partial<KitchenState>) => {
-    setState((s) => ({ ...s, ...patch }));
-    setActiveKitchen(null);
+  const wallName = useCallback(
+    (run: string) =>
+      run === "island" ? text.planner.islandName : (text.wallLabels[run === "main" ? 0 : run === "side" ? 1 : 2] ?? text.wallLabels[0]),
+    [text],
+  );
+
+  /** Set a new design, keeping edited cabinet runs valid (and saying when one had to be reset). */
+  const commit = useCallback(
+    (next: KitchenState) => {
+      const { state: fixed, reset } = normalizeCabinets(next, dims);
+      stateRef.current = fixed;
+      setState(fixed);
+      if (reset.length) setToast(reset.map((r) => text.planner.reset.replace("{wall}", wallName(r))).join(" "));
+    },
+    [dims, text, wallName],
+  );
+
+  const update = useCallback(
+    (patch: Partial<KitchenState>) => {
+      commit({ ...stateRef.current, ...patch });
+      setActiveKitchen(null);
+    },
+    [commit],
+  );
+
+  /* Cabinet planner ------------------------------------------------ */
+  const planner = config.planner;
+  const sel = selected ? parseSelection(selected) : null;
+  const info = sel ? selectedInfo(state, sel, dims) : null;
+  useEffect(() => {
+    if (selected && !info) setSelected(null);
+  }, [selected, info]);
+
+  const remember = (s: KitchenState) => {
+    history.current.push(s);
+    if (history.current.length > HISTORY) history.current.shift();
+    setHistorySize(history.current.length);
+  };
+  const pick = useCallback((key: string) => {
+    setSelected(key);
+    setPanelError(null);
+    setExpanded(true);
   }, []);
+  const editSelected = (change: (u: Unit) => Unit) => {
+    if (!sel) return;
+    const before = stateRef.current;
+    const res = editUnit(before, sel, dims, change);
+    if ("error" in res) {
+      setPanelError(text.planner.noRoom.replace("{free}", fmt(res.error.free)).replace("{need}", fmt(res.error.need)));
+      return;
+    }
+    remember(before);
+    setPanelError(null);
+    commit(res.state);
+    setActiveKitchen(null);
+    if (res.id && res.id !== sel.id) setSelected(`${sel.run}|${sel.zone}|${res.id}`);
+  };
+  const removeSelected = () => {
+    if (!sel) return;
+    remember(stateRef.current);
+    setPanelError(null);
+    commit(removeUnit(stateRef.current, sel, dims));
+  };
+  const addHere = () => {
+    if (!sel || !info || !planner) return;
+    const w = widthForSpace(info.unit.w, planner);
+    const added = w ? addInSpace(stateRef.current, sel, dims, w, "door") : null;
+    if (!added) return;
+    remember(stateRef.current);
+    setPanelError(null);
+    commit(added.state);
+    setSelected(`${sel.run}|${sel.zone}|${added.id}`);
+  };
+  const undo = () => {
+    const prev = history.current.pop();
+    setHistorySize(history.current.length);
+    if (!prev) return;
+    setPanelError(null);
+    commit(prev);
+  };
+  const stepSelection = (d: 1 | -1) => {
+    const keys = selectableKeys(stateRef.current, dims);
+    if (!keys.length) return;
+    const i = selected ? keys.indexOf(selected) : -1;
+    setSelected(keys[(i + d + keys.length) % keys.length]);
+    setPanelError(null);
+  };
+  const closePanel = () => {
+    setSelected(null);
+    setPanelError(null);
+  };
 
   const applyKitchen = (k: StartKitchen) => {
-    setState((s) => withKitchen(s, k, config));
+    setState((s) => normalizeCabinets(withKitchen(s, k, config), dims).state);
     setActiveKitchen(k.id);
     setFitToken((t) => t + 1);
     setToast(fill(text.startApplied, k.title));
@@ -241,6 +343,9 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
               <KitchenCanvas
                 state={deferred.state}
                 fitToken={deferred.fitToken}
+                selectedKey={planner ? selected : null}
+                onPick={planner ? pick : undefined}
+                accent={accent}
                 config={config}
                 quality={quality}
                 mobile={mobile}
@@ -317,8 +422,8 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
           {ready && (
             <p className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center px-14" aria-hidden="true">
               <span className="rounded-full bg-white/85 px-3 py-0.5 text-center text-xs text-muted">
-                <span className="pointer-fine:hidden">{text.dragHint}</span>
-                <span className="hidden pointer-fine:inline">{text.dragHintMouse}</span>
+                <span className="pointer-fine:hidden">{planner ? text.planner.tapHint : text.dragHint}</span>
+                <span className="hidden pointer-fine:inline">{planner ? text.planner.tapHintMouse : text.dragHintMouse}</span>
               </span>
             </p>
           )}
@@ -339,7 +444,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
           type="button"
           className="flex min-h-10 w-full flex-col items-center pt-2 pb-1 lg:hidden"
           aria-expanded={expanded}
-          aria-controls={panelId}
+          aria-controls={info ? `${panelId}-cabinet` : panelId}
           onClick={() => setExpanded((v) => !v)}
         >
           <span className="h-1 w-10 rounded-full bg-line/50" aria-hidden="true" />
@@ -351,14 +456,42 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
 
         <h1
           id={`${idPrefix}-title`}
-          className="sr-only lg:not-sr-only lg:px-6 lg:pt-6 lg:pb-4 lg:font-display lg:text-2xl lg:font-bold lg:text-ink"
+          className={info ? "sr-only" : "sr-only lg:not-sr-only lg:px-6 lg:pt-6 lg:pb-4 lg:font-display lg:text-2xl lg:font-bold lg:text-ink"}
         >
           {text.title}
         </h1>
 
+        {info && planner && (
+          <div id={`${panelId}-cabinet`} className={`min-h-0 flex-1 flex-col ${expanded ? "flex" : "hidden"} lg:flex`}>
+            <CabinetPanel
+              info={info}
+              state={state}
+              config={config}
+              planner={planner}
+              text={text}
+              where={wallName(info.sel.run)}
+              error={panelError}
+              idPrefix={idPrefix}
+              onEdit={editSelected}
+              onRemove={removeSelected}
+              onAddHere={addHere}
+              onFridge={(kind) => {
+                remember(stateRef.current);
+                update({ fridge: kind });
+              }}
+              onUndo={undo}
+              canUndo={historySize > 0}
+              onDone={closePanel}
+              onPrev={() => stepSelection(-1)}
+              onNext={() => stepSelection(1)}
+            />
+          </div>
+        )}
+
         <div
           role="tablist"
           aria-label={text.title}
+          hidden={!!info}
           className="grid grid-cols-6 gap-0.5 px-2 lg:px-4"
           onKeyDown={(e) => {
             // Arrow keys move between steps; the next step is to the right in LTR, to the left in RTL.
@@ -411,6 +544,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
           id={panelId}
           role="tabpanel"
           aria-labelledby={`${idPrefix}-tab-${stepKey}`}
+          hidden={!!info}
           className={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line/25 px-4 pt-4 pb-3 lg:block lg:px-6 lg:pt-6 ${expanded ? "" : "hidden"}`}
         >
           <StepContent
@@ -445,7 +579,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
           </div>
         </div>
 
-        <div className="border-t border-line/25 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:px-6 lg:pb-6">
+        <div hidden={!!info} className="border-t border-line/25 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:px-6 lg:pb-6">
           <button
             type="button"
             onClick={openSend}

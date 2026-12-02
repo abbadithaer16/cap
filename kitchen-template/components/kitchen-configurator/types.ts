@@ -269,6 +269,31 @@ export interface ConfiguratorText {
     cancel: string;
   };
   snapshotTitle: string;
+  /** Cabinet-by-cabinet editing. {free}, {need}, {min}, {wall} are filled in. */
+  planner: {
+    /** Replaces the drag hint when the planner is on: touch, then mouse. */
+    tapHint: string;
+    tapHintMouse: string;
+    zones: { base: string; wall: string; tall: string; corner: string; island: string; fridge: string; free: string };
+    islandName: string;
+    type: string;
+    width: string;
+    cm: string;
+    undo: string;
+    done: string;
+    previous: string;
+    next: string;
+    remove: string;
+    addHere: string;
+    freeSpace: string;
+    tooNarrow: string;
+    noRoom: string;
+    reset: string;
+    widthFollowsSink: string;
+    widthFollowsAppliance: string;
+    cornerNote: string;
+    fridgeNote: string;
+  };
   /** "Start from one of our kitchens" strip above the 3D view. */
   startTitle: string;
   /** Toast after a kitchen is applied; {name} is its title. */
@@ -317,7 +342,8 @@ export interface Unit {
   /** Stable within its run, e.g. "a3" (from the automatic layout) or "u1700000000". */
   id: string;
   w: number;
-  kind: BaseKind | WallKind | TallKind | "corner";
+  /** "filler": a plain panel / free space between cabinets. */
+  kind: BaseKind | WallKind | TallKind | "corner" | "filler";
   /** Base "appliance space". */
   appliance?: BaseApplianceId;
   /** Hob on the worktop above this base unit. */

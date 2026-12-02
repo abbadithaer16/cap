@@ -1,0 +1,690 @@
+/**
+ * Cabinet runs and the cabinets on them, free of three.js so the edit panel
+ * can use it without loading the 3D engine.
+ *
+ * Each wall run has a list of base cabinets and a list of wall cabinets,
+ * placed side by side from the start of its free span (after blind corners,
+ * the fridge and the tall unit). Until the visitor edits a run, the lists
+ * come from the automatic layout (about 60 cm modules, the sink and the
+ * hob with its hood, fillers). "filler" units are plain panels: the free
+ * space a wider cabinet can take.
+ */
+import { FRIDGE_STEEL_SLOT, fridgeFit, islandMaxLength, islandSlot } from "./fit";
+import type { Dimensions, KitchenState, LayoutId, PlannerConfig, RunCabinets, RunKey, SinkSpec, Unit } from "./types";
+
+export type WallRunKey = Exclude<RunKey, "island">;
+export type Zone = "base" | "wall";
+
+/** Runs present in each layout, in order. */
+export const RUN_KEYS: Record<LayoutId, WallRunKey[]> = { I: ["main"], L: ["main", "side"], U: ["main", "side", "side2"] };
+
+/** A straight cabinet run along a wall. Positions in cm along the run (u). */
+export interface RunDef {
+  key: WallRunKey;
+  /** Run frame: rotation about y and origin (x, z) in room cm. */
+  angle: number;
+  x: number;
+  z: number;
+  base: [number, number];
+  wall: [number, number];
+  cornerStart?: boolean;
+  cornerEnd?: boolean;
+  wallAtStart?: boolean;
+  wallAtEnd?: boolean;
+  exposedStart?: boolean;
+  exposedEnd?: boolean;
+  tall?: [number, number];
+  fridge?: { slot: [number, number]; kind: "steel" | "integrated" };
+  /** Preferred position of the hob / sink in the automatic layout, 0..1 */
+  hob?: number;
+  sink?: number;
+  worktop: [number, number];
+  splash: [number, number];
+  main?: boolean;
+}
+
+export const DEFAULT_SINK: SinkSpec = { size: "single60", material: "steel", tap: "chrome" };
+/** Remainders of the automatic layout use these widths. */
+const STANDARD_WIDTHS = [45, 40, 30];
+
+export function runDefs(state: KitchenState, dims: Dimensions): RunDef[] {
+  const D = dims.baseDepth;
+  const WD = dims.wallDepth;
+  const M = dims.module;
+  const [A, B, C] = state.walls;
+  const fit = fridgeFit(state, dims);
+  const fridge = fit.slot && state.fridge !== "none" ? { slot: fit.slot, kind: state.fridge } : undefined;
+
+  if (state.layout === "I") {
+    const tall = !fridge && A >= 260;
+    const end = tall ? A - M : A;
+    return [
+      {
+        key: "main",
+        angle: 0,
+        x: 0,
+        z: 0,
+        base: [0, end],
+        wall: [0, end],
+        exposedStart: true,
+        exposedEnd: true,
+        tall: tall ? [A - M, A] : undefined,
+        fridge,
+        sink: 0.2,
+        hob: 0.8,
+        worktop: [0, end],
+        splash: [0, end],
+        main: true,
+      },
+    ];
+  }
+  if (state.layout === "L") {
+    const tall = !fridge && A >= 280;
+    const end = tall ? A - M : A;
+    return [
+      {
+        key: "main",
+        angle: 0,
+        x: 0,
+        z: 0,
+        base: [0, end],
+        wall: [0, end],
+        cornerStart: true,
+        wallAtStart: true,
+        exposedEnd: true,
+        tall: tall ? [A - M, A] : undefined,
+        fridge,
+        hob: 0.5,
+        worktop: [0, end],
+        splash: [0, end],
+        main: true,
+      },
+      {
+        key: "side",
+        angle: Math.PI / 2,
+        x: 0,
+        z: B,
+        base: [0, B - D],
+        wall: [0, B - WD],
+        exposedStart: true,
+        sink: 0.45,
+        worktop: [0, B - D - 2],
+        splash: [0, B - 1],
+      },
+    ];
+  }
+  const tall = C >= 260;
+  const end = tall ? C - M : C;
+  return [
+    {
+      key: "main",
+      angle: 0,
+      x: 0,
+      z: 0,
+      base: [0, A],
+      wall: [0, A],
+      cornerStart: true,
+      cornerEnd: true,
+      wallAtStart: true,
+      wallAtEnd: true,
+      fridge,
+      sink: 0.5,
+      worktop: [0, A],
+      splash: [0, A],
+      main: true,
+    },
+    {
+      key: "side",
+      angle: Math.PI / 2,
+      x: 0,
+      z: B,
+      base: [0, B - D],
+      wall: [0, B - WD],
+      exposedStart: true,
+      hob: 0.5,
+      worktop: [0, B - D - 2],
+      splash: [0, B - 1],
+    },
+    {
+      key: "side2",
+      angle: -Math.PI / 2,
+      x: A,
+      z: 0,
+      base: [D, end],
+      wall: [WD, end],
+      exposedEnd: true,
+      tall: tall ? [C - M, C] : undefined,
+      worktop: [D + 2, end],
+      splash: [1, end],
+    },
+  ];
+}
+
+const fridgeAtStart = (run: RunDef, s: number) => !!run.fridge && run.fridge.slot[0] <= s + 0.5;
+
+/** Free stretch for base cabinets: the run minus blind corners and the fridge. */
+export function baseSpan(run: RunDef, dims: Dimensions): [number, number] {
+  const [s, e] = run.base;
+  let f0 = run.cornerStart ? s + dims.baseDepth : s;
+  let f1 = run.cornerEnd ? e - dims.baseDepth : e;
+  if (run.fridge) {
+    if (fridgeAtStart(run, f0)) f0 = Math.max(f0, run.fridge.slot[1]);
+    else f1 = Math.min(f1, run.fridge.slot[0]);
+  }
+  return [f0, f1];
+}
+
+/** Free stretch for wall cabinets: the run minus the wall corners and the fridge. */
+export function wallSpan(run: RunDef, dims: Dimensions): [number, number] {
+  const [s, e] = run.wall;
+  let w0 = run.cornerStart ? s + dims.wallDepth : s;
+  let w1 = run.cornerEnd ? e - dims.wallDepth : e;
+  if (run.fridge) {
+    if (fridgeAtStart(run, w0)) w0 = Math.max(w0, run.fridge.slot[1]);
+    else w1 = Math.min(w1, run.fridge.slot[0]);
+  }
+  return [w0, w1];
+}
+
+/* ------------------------------------------------------------------ */
+/* Automatic layout                                                     */
+/* ------------------------------------------------------------------ */
+
+type CellKind = "module" | "filler" | "hob" | "sink" | "hood";
+interface Cell {
+  u0: number;
+  u1: number;
+  kind: CellKind;
+}
+
+function splitGap(u0: number, u1: number, M: number, fillerAtStart: boolean, out: Cell[]) {
+  const len = u1 - u0;
+  if (len <= 0.5) return;
+  const n = Math.floor(len / M + 1e-6);
+  let rest = len - n * M;
+  const widths: number[] = Array.from({ length: n }, () => M);
+  while (rest >= 30 - 1e-6) {
+    const std = STANDARD_WIDTHS.find((w) => w <= rest + 1e-6) ?? 30;
+    widths.push(std);
+    rest -= std;
+  }
+  let u = u0;
+  if (fillerAtStart && rest > 0.5) {
+    out.push({ u0: u, u1: u + rest, kind: "filler" });
+    u += rest;
+  }
+  for (const w of widths) {
+    out.push({ u0: u, u1: u + w, kind: "module" });
+    u += w;
+  }
+  if (!fillerAtStart && rest > 0.5) out.push({ u0: u, u1: u + rest, kind: "filler" });
+}
+
+/**
+ * Fill [s, e] around reserved cells with ~60 cm modules and fillers. A
+ * filler goes against a wall (or corner, fridge) when only one end has one.
+ */
+function layoutCells(s: number, e: number, reserved: Cell[], M: number, wallAtStart: boolean, wallAtEnd: boolean): Cell[] {
+  const sorted = [...reserved].sort((a, b) => a.u0 - b.u0);
+  const out: Cell[] = [];
+  let cursor = s;
+  for (let i = 0; i <= sorted.length; i++) {
+    const next = sorted[i] ?? null;
+    const startIsWall = cursor === s && wallAtStart;
+    const endIsWall = !next && wallAtEnd;
+    splitGap(cursor, next ? next.u0 : e, M, startIsWall && !endIsWall, out);
+    if (next) {
+      out.push(next);
+      cursor = next.u1;
+    }
+  }
+  return out;
+}
+
+/** A module-aligned slot of width M inside [f0, f1], away from `taken`. */
+function pickSlot(f0: number, f1: number, frac: number, M: number, taken: Cell[]): number | null {
+  const count = Math.floor((f1 - f0) / M + 1e-6);
+  if (count < 1) return null;
+  const k = Math.round(frac * (count - 1));
+  for (let d = 0; d < count * 2; d++) {
+    const kk = k + (d % 2 === 0 ? d / 2 : -(d + 1) / 2);
+    if (kk < 0 || kk >= count) continue;
+    const u = f0 + kk * M;
+    const clash = taken.some((t) => u < t.u1 + M * 0.99 && u + M > t.u0 - M * 0.99);
+    if (!clash) return u;
+  }
+  return null;
+}
+
+const round1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Whether the free span has a wall, corner or the fridge at each end. */
+function spanEnds(run: RunDef, [f0, f1]: [number, number]) {
+  const fridgeStart = !!run.fridge && run.fridge.slot[1] <= f0 + 0.5;
+  const fridgeEnd = !!run.fridge && run.fridge.slot[0] >= f1 - 0.5;
+  return {
+    start: !!(run.cornerStart || run.wallAtStart || fridgeStart),
+    end: !!(run.cornerEnd || run.wallAtEnd || fridgeEnd || run.tall),
+  };
+}
+
+/** Sink and hob slots of the automatic layout (also used to align the hood). */
+function autoAppliances(run: RunDef, dims: Dimensions) {
+  const M = dims.module;
+  const [f0, f1] = baseSpan(run, dims);
+  const cells: Cell[] = [];
+  if (run.sink !== undefined) {
+    const u = pickSlot(f0, f1, run.sink, M, cells);
+    if (u !== null) cells.push({ u0: u, u1: u + M, kind: "sink" });
+  }
+  if (run.hob !== undefined) {
+    const u = pickSlot(f0, f1, run.hob, M, cells);
+    if (u !== null) cells.push({ u0: u, u1: u + M, kind: "hob" });
+  }
+  return cells;
+}
+
+/** The automatic base cabinets of a run (with fillers), as an editable list. */
+export function autoBase(run: RunDef, dims: Dimensions): Unit[] {
+  const [f0, f1] = baseSpan(run, dims);
+  const ends = spanEnds(run, [f0, f1]);
+  const cells = layoutCells(f0, f1, autoAppliances(run, dims), dims.module, ends.start, ends.end);
+  const hob = cells.findIndex((c) => c.kind === "hob");
+  return cells.map((c, i): Unit => {
+    const w = round1(c.u1 - c.u0);
+    const id = `a${i}`;
+    if (c.kind === "filler") return { id, w, kind: "filler" };
+    if (c.kind === "sink") return { id, w, kind: "sink", sink: { ...DEFAULT_SINK } };
+    if (c.kind === "hob") return { id, w, kind: "appliance", appliance: "oven", hob: "gas60" };
+    if (hob >= 0 && Math.abs(i - hob) === 1 && w >= 40) return { id, w, kind: "drawer3" };
+    return { id, w, kind: w >= 80 ? "door2" : "door" };
+  });
+}
+
+/** The automatic wall cabinets of a run, with the hood above the hob. */
+export function autoWall(run: RunDef, dims: Dimensions): Unit[] {
+  const [w0, w1] = wallSpan(run, dims);
+  const hob = autoAppliances(run, dims).find((c) => c.kind === "hob");
+  const reserved: Cell[] = hob && hob.u0 >= w0 - 0.5 && hob.u1 <= w1 + 0.5 ? [{ u0: hob.u0, u1: hob.u1, kind: "hood" }] : [];
+  const ends = spanEnds(run, [w0, w1]);
+  const cells = layoutCells(w0, w1, reserved, dims.module, ends.start, ends.end);
+  return cells.map((c, i): Unit => {
+    const w = round1(c.u1 - c.u0);
+    const id = `w${i}`;
+    if (c.kind === "filler") return { id, w, kind: "filler" };
+    if (c.kind === "hood") return { id, w, kind: "appliance", hood: "hidden" };
+    return { id, w, kind: w >= 80 ? "door2" : "door" };
+  });
+}
+
+/** Automatic island cabinets: 60 cm modules, drawers in the middle. */
+export function autoIsland(n: number, M: number): Unit[] {
+  return Array.from({ length: n }, (_, i): Unit => {
+    const inner = i > 0 && i < n - 1;
+    const drawers = n === 2 ? i === 1 : inner;
+    return { id: `i${i}`, w: M, kind: drawers ? "drawer3" : "door" };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Placement                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface PlacedUnit {
+  unit: Unit;
+  /** Index in the run's list (handle side alternates with it). */
+  index: number;
+  u0: number;
+  u1: number;
+}
+
+/** Id of the free space after the last cabinet. */
+export const END_ID = "_end";
+
+/** Side by side from the start of the span; what is left becomes free space at the end. */
+export function place(units: Unit[], [f0, f1]: [number, number]): PlacedUnit[] {
+  const out: PlacedUnit[] = [];
+  let u = f0;
+  units.forEach((unit, index) => {
+    if (u + unit.w > f1 + 0.5) return;
+    out.push({ unit, index, u0: u, u1: u + unit.w });
+    u += unit.w;
+  });
+  if (f1 - u > 0.5) out.push({ unit: { id: END_ID, w: round1(f1 - u), kind: "filler" }, index: units.length, u0: u, u1: f1 });
+  return out;
+}
+
+export const sumW = (units: Unit[]) => units.reduce((a, u) => a + u.w, 0);
+
+/** Base and wall cabinets of a run: the visitor's lists, or the automatic ones. */
+export function runUnits(state: KitchenState, run: RunDef, dims: Dimensions) {
+  const c = state.cabinets?.[run.key];
+  return {
+    base: c?.base ?? autoBase(run, dims),
+    wall: c?.wall ?? autoWall(run, dims),
+    custom: { base: !!c?.base, wall: !!c?.wall },
+  };
+}
+
+/** Island cabinets (visitor's list when it fits, else automatic). */
+export function islandUnits(state: KitchenState, dims: Dimensions): Unit[] {
+  const slot = islandSlot(state, dims);
+  if (!slot) return [];
+  const custom = state.cabinets?.island?.base;
+  if (custom?.length && Math.abs(sumW(custom) - slot.length) < 0.5) return custom;
+  return autoIsland(slot.n, dims.module);
+}
+
+/* ------------------------------------------------------------------ */
+/* Selection and edits                                                  */
+/* ------------------------------------------------------------------ */
+
+/** What the visitor tapped: a cabinet in a list, a tall unit, a corner or the fridge. */
+export interface Selection {
+  run: RunKey;
+  zone: Zone | "tall" | "cornerStart" | "cornerEnd" | "fridge";
+  /** Unit id for base / wall lists. */
+  id?: string;
+}
+
+export const selectionKey = (s: Selection) => `${s.run}|${s.zone}|${s.id ?? ""}`;
+export function parseSelection(key: string): Selection {
+  const [run, zone, id] = key.split("|");
+  return { run: run as RunKey, zone: zone as Selection["zone"], id: id || undefined };
+}
+
+/** Everything the panel needs about the selected cabinet. */
+export interface SelectedInfo {
+  sel: Selection;
+  unit: Unit;
+  /** The list it belongs to (base / wall / island) and its span. */
+  list?: Unit[];
+  span?: [number, number];
+  /** Free space on this run: fillers plus what is left at the end, cm. */
+  free: number;
+  run?: RunDef;
+}
+
+function listFor(state: KitchenState, sel: Selection, dims: Dimensions): { list: Unit[]; span: [number, number]; run?: RunDef } | null {
+  if (sel.run === "island") {
+    const slot = islandSlot(state, dims);
+    if (!slot) return null;
+    return { list: islandUnits(state, dims), span: [0, islandMaxLength(state, dims)] };
+  }
+  const run = runDefs(state, dims).find((r) => r.key === sel.run);
+  if (!run || (sel.zone !== "base" && sel.zone !== "wall")) return run ? { list: [], span: [0, 0], run } : null;
+  const units = runUnits(state, run, dims);
+  return sel.zone === "base"
+    ? { list: units.base, span: baseSpan(run, dims), run }
+    : { list: units.wall, span: wallSpan(run, dims), run };
+}
+
+const freeSpace = (list: Unit[], [f0, f1]: [number, number]) =>
+  f1 - f0 - sumW(list) + list.filter((u) => u.kind === "filler").reduce((a, u) => a + u.w, 0);
+
+export function selectedInfo(state: KitchenState, sel: Selection, dims: Dimensions): SelectedInfo | null {
+  const found = listFor(state, sel, dims);
+  if (!found) return null;
+  const { list, span, run } = found;
+  if (sel.zone === "base" || sel.zone === "wall") {
+    let unit = list.find((u) => u.id === sel.id);
+    if (!unit && sel.id === END_ID) {
+      const rest = span[1] - span[0] - sumW(list);
+      if (rest > 0.5) unit = { id: END_ID, w: round1(rest), kind: "filler" };
+    }
+    if (!unit) return null;
+    return { sel, unit, list, span, free: freeSpace(list, span), run };
+  }
+  const c = state.cabinets?.[sel.run];
+  if (sel.zone === "tall") return run?.tall ? { sel, unit: c?.tall ?? { id: "tall", w: run.tall[1] - run.tall[0], kind: "pantry" }, free: 0, run } : null;
+  if (sel.zone === "cornerStart" || sel.zone === "cornerEnd") {
+    const has = sel.zone === "cornerStart" ? run?.cornerStart : run?.cornerEnd;
+    return has ? { sel, unit: c?.[sel.zone] ?? { id: sel.zone, w: dims.baseDepth, kind: "corner" }, free: 0, run } : null;
+  }
+  if (sel.zone === "fridge") return run?.fridge ? { sel, unit: { id: "fridge", w: run.fridge.slot[1] - run.fridge.slot[0], kind: "filler" }, free: 0, run } : null;
+  return null;
+}
+
+export type EditResult = { state: KitchenState; id?: string } | { error: { need: number; free: number } };
+
+/** Store a run list in state.cabinets (copy-on-write). */
+function withList(state: KitchenState, run: RunKey, zone: Zone, list: Unit[]): KitchenState {
+  const cabinets = { ...(state.cabinets ?? {}) };
+  cabinets[run] = { ...(cabinets[run] ?? {}), [zone]: list };
+  return { ...state, cabinets };
+}
+
+function withRunExtra(state: KitchenState, run: RunKey, key: "tall" | "cornerStart" | "cornerEnd", unit: Unit): KitchenState {
+  const cabinets = { ...(state.cabinets ?? {}) };
+  cabinets[run] = { ...(cabinets[run] ?? {}), [key]: unit };
+  return { ...state, cabinets };
+}
+
+/** Merge neighbouring fillers and drop tiny ones. */
+function tidy(list: Unit[]): Unit[] {
+  const out: Unit[] = [];
+  for (const u of list) {
+    const prev = out[out.length - 1];
+    if (u.kind === "filler" && prev?.kind === "filler") prev.w = round1(prev.w + u.w);
+    else out.push({ ...u });
+  }
+  return out.filter((u) => u.kind !== "filler" || u.w >= 0.5);
+}
+
+/**
+ * Change one cabinet. A new width takes free space from what is left at
+ * the end of the run first, then from fillers after the cabinet, then
+ * before it. Returns an error (nothing applied) when the run is too short.
+ */
+export function editUnit(state: KitchenState, sel: Selection, dims: Dimensions, change: (u: Unit) => Unit): EditResult {
+  if (sel.zone === "tall" || sel.zone === "cornerStart" || sel.zone === "cornerEnd") {
+    const info = selectedInfo(state, sel, dims);
+    if (!info) return { state };
+    return { state: withRunExtra(state, sel.run, sel.zone, change(info.unit)) };
+  }
+  if (sel.zone !== "base" && sel.zone !== "wall") return { state };
+  const found = listFor(state, sel, dims);
+  if (!found) return { state };
+  const span = found.span;
+  let list = found.list.map((u) => ({ ...u }));
+  let idx = list.findIndex((u) => u.id === sel.id);
+  if (idx < 0 && sel.id === END_ID) {
+    // Free space at the end: make it a real filler first.
+    const rest = round1(span[1] - span[0] - sumW(list));
+    if (rest < 0.5) return { state };
+    list.push({ id: END_ID, w: rest, kind: "filler" });
+    idx = list.length - 1;
+  }
+  if (idx < 0) return { state };
+  const before = list[idx];
+  const after = change({ ...before });
+  const delta = round1(after.w - before.w);
+  if (delta > 0) {
+    const trailing = span[1] - span[0] - sumW(list);
+    let need = delta - Math.max(0, trailing);
+    if (need > 0.01) {
+      const order = [...list.keys()].filter((j) => j > idx).concat([...list.keys()].filter((j) => j < idx).reverse());
+      for (const j of order) {
+        if (need <= 0.01) break;
+        if (list[j].kind !== "filler") continue;
+        const take = Math.min(need, list[j].w);
+        list[j] = { ...list[j], w: round1(list[j].w - take) };
+        need -= take;
+      }
+      if (need > 0.01) return { error: { need: delta, free: round1(freeSpace(found.list, span)) } };
+    }
+  }
+  const id = after.id === END_ID ? `u${Date.now().toString(36)}` : after.id;
+  list[idx] = { ...after, id };
+  list = tidy(list);
+  if (sel.run === "island") list = list.filter((u) => u.kind !== "filler");
+  return { state: withList(state, sel.run, sel.zone, list), id };
+}
+
+/** Replace a cabinet with free space of the same width (neighbours stay put). */
+export function removeUnit(state: KitchenState, sel: Selection, dims: Dimensions): KitchenState {
+  if (sel.zone !== "base" && sel.zone !== "wall") return state;
+  const found = listFor(state, sel, dims);
+  if (!found) return state;
+  if (sel.run === "island") {
+    const list = found.list.filter((u) => u.id !== sel.id);
+    return list.length && sumW(list) >= dims.module ? withList(state, "island", "base", list) : state;
+  }
+  const list = found.list.map((u) => (u.id === sel.id ? { id: u.id, w: u.w, kind: "filler" as const } : u));
+  return withList(state, sel.run, sel.zone, tidy(list));
+}
+
+/**
+ * Put a cabinet of width `w` at the start of a free space; the rest stays
+ * free, so the cabinets after it do not move.
+ */
+export function addInSpace(state: KitchenState, sel: Selection, dims: Dimensions, w: number, kind: Unit["kind"]): { state: KitchenState; id: string } | null {
+  if (sel.zone !== "base" && sel.zone !== "wall") return null;
+  const found = listFor(state, sel, dims);
+  if (!found) return null;
+  const list = found.list.map((u) => ({ ...u }));
+  let idx = list.findIndex((u) => u.id === sel.id);
+  if (idx < 0 && sel.id === END_ID) {
+    const rest = round1(found.span[1] - found.span[0] - sumW(list));
+    if (rest < w - 0.01) return null;
+    list.push({ id: END_ID, w: rest, kind: "filler" });
+    idx = list.length - 1;
+  }
+  const space = list[idx];
+  if (!space || space.kind !== "filler" || space.w < w - 0.01) return null;
+  const id = `u${Date.now().toString(36)}`;
+  const rest = round1(space.w - w);
+  list.splice(idx, 1, { id, w, kind }, ...(rest >= 0.5 ? [{ id: `f${id}`, w: rest, kind: "filler" as const }] : []));
+  return { state: withList(state, sel.run, sel.zone, tidy(list.filter((u) => u.id !== END_ID))), id };
+}
+
+const UNIT_KINDS = new Set(["door", "door2", "drawer2", "drawer3", "drawer4", "open", "sink", "appliance", "glass", "lift", "pantry", "ovenTower", "corner", "filler"]);
+
+function cleanUnit(raw: unknown): Unit | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || r.id.length > 40 || typeof r.kind !== "string" || !UNIT_KINDS.has(r.kind)) return null;
+  if (typeof r.w !== "number" || !Number.isFinite(r.w) || r.w < 5 || r.w > 300) return null;
+  return r as unknown as Unit;
+}
+
+/** Cabinets restored from storage: keep only well-formed lists. */
+export function sanitizeCabinets(raw: unknown): KitchenState["cabinets"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Partial<Record<RunKey, RunCabinets>> = {};
+  for (const key of ["main", "side", "side2", "island"] as RunKey[]) {
+    const r = (raw as Record<string, unknown>)[key] as Record<string, unknown> | undefined;
+    if (!r || typeof r !== "object") continue;
+    const c: RunCabinets = {};
+    for (const zone of ["base", "wall"] as const) {
+      const list = r[zone];
+      if (!Array.isArray(list)) continue;
+      const units = list.map(cleanUnit);
+      if (units.every(Boolean)) c[zone] = units as Unit[];
+    }
+    for (const extra of ["tall", "cornerStart", "cornerEnd"] as const) {
+      const u = cleanUnit(r[extra]);
+      if (u) c[extra] = u;
+    }
+    out[key] = c;
+  }
+  return out;
+}
+
+/** Largest standard width that fits a free space, for "add a cabinet". */
+export function widthForSpace(space: number, planner: PlannerConfig) {
+  return [...planner.widths].sort((a, b) => b - a).find((w) => w <= space + 0.01) ?? null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Keeping edited runs valid                                            */
+/* ------------------------------------------------------------------ */
+
+/** Fill a large leftover with doors so a longer wall does not end in a blank panel. */
+function topUp(list: Unit[], room: number, M: number): Unit[] {
+  const out = [...list];
+  let rest = room;
+  let k = 0;
+  while (rest >= 30 - 0.01) {
+    const w = rest >= M ? M : (STANDARD_WIDTHS.find((s) => s <= rest + 0.01) ?? 30);
+    out.push({ id: `t${Date.now().toString(36)}${k++}`, w, kind: "door" });
+    rest -= w;
+  }
+  return out;
+}
+
+/** Shrink fillers so the list fits `room`; null if the cabinets alone are too long. */
+function squeeze(list: Unit[], room: number): Unit[] | null {
+  let over = sumW(list) - room;
+  if (over <= 0.5) return list;
+  const out = list.map((u) => ({ ...u }));
+  for (let j = out.length - 1; j >= 0 && over > 0.5; j--) {
+    if (out[j].kind !== "filler") continue;
+    const take = Math.min(over, out[j].w);
+    out[j].w = round1(out[j].w - take);
+    over -= take;
+  }
+  return over > 0.5 ? null : tidy(out);
+}
+
+/**
+ * After a change of layout, walls, fridge or island: keep each edited list
+ * that still fits (topping up a longer run), otherwise go back to the
+ * automatic layout for that run. Returns the runs that were reset.
+ */
+export function normalizeCabinets(state: KitchenState, dims: Dimensions): { state: KitchenState; reset: RunKey[] } {
+  if (!state.cabinets) return { state, reset: [] };
+  const reset: RunKey[] = [];
+  const cabinets: Partial<Record<RunKey, RunCabinets>> = {};
+  const runs = runDefs(state, dims);
+  for (const run of runs) {
+    const c = state.cabinets[run.key];
+    if (!c) continue;
+    const next: RunCabinets = { ...c };
+    for (const zone of ["base", "wall"] as const) {
+      const list = c[zone];
+      if (!list) continue;
+      const [f0, f1] = zone === "base" ? baseSpan(run, dims) : wallSpan(run, dims);
+      const fitted = squeeze(list, f1 - f0);
+      if (!fitted) {
+        delete next[zone];
+        if (!reset.includes(run.key)) reset.push(run.key);
+        continue;
+      }
+      next[zone] = topUp(fitted, f1 - f0 - sumW(fitted), dims.module);
+    }
+    cabinets[run.key] = next;
+  }
+  const island = state.cabinets.island;
+  if (island?.base) {
+    if (sumW(island.base) <= islandMaxLength(state, dims) + 0.5) cabinets.island = island;
+    else reset.push("island");
+  }
+  return { state: { ...state, cabinets }, reset };
+}
+
+/** Free main-wall length needed for the steel fridge (re-exported for the panel). */
+export const STEEL_FRIDGE_WIDTH = FRIDGE_STEEL_SLOT;
+
+/** Free space narrower than this cannot be tapped. */
+export const MIN_FREE_PICK = 15;
+
+/** Every tappable cabinet, run by run (for previous / next in the panel). */
+export function selectableKeys(state: KitchenState, dims: Dimensions): string[] {
+  const keys: string[] = [];
+  const tappable = (p: PlacedUnit) => p.unit.kind !== "filler" || p.u1 - p.u0 >= MIN_FREE_PICK;
+  for (const run of runDefs(state, dims)) {
+    const units = runUnits(state, run, dims);
+    const k = (zone: Selection["zone"], id?: string) => keys.push(selectionKey({ run: run.key, zone, id }));
+    if (run.cornerStart) k("cornerStart");
+    for (const p of place(units.base, baseSpan(run, dims)).filter(tappable)) k("base", p.unit.id);
+    if (run.cornerEnd) k("cornerEnd");
+    if (run.fridge) k("fridge");
+    if (run.tall) k("tall");
+    for (const p of place(units.wall, wallSpan(run, dims)).filter(tappable)) k("wall", p.unit.id);
+  }
+  if (state.island && islandSlot(state, dims)) {
+    for (const u of islandUnits(state, dims)) keys.push(selectionKey({ run: "island", zone: "base", id: u.id }));
+  }
+  return keys;
+}

@@ -14,13 +14,14 @@
  * light down and the LEDs, pendants and spots up. The light count never
  * changes, so toggling options never recompiles shaders.
  */
-import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
+import { ContactShadows, Edges, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
   ACESFilmicToneMapping,
   AdditiveBlending,
+  BoxGeometry,
   Color,
   DirectionalLight,
   DoubleSide,
@@ -33,6 +34,7 @@ import {
   Object3D,
   PerspectiveCamera,
   PointLight,
+  Quaternion,
   Vector3,
 } from "three";
 import type { BufferGeometry, Material } from "three";
@@ -62,7 +64,7 @@ import {
   wallMaterial,
 } from "./materials";
 import { buildKitchen } from "./plan";
-import type { KitchenAnchors, KitchenPlan, MatKey, Placement } from "./plan";
+import type { KitchenAnchors, KitchenPlan, MatKey, PickBox, Placement } from "./plan";
 import { floorTexture, rampTexture, woodTexture } from "./textures";
 import type { KitchenConfiguratorConfig, KitchenState, LayoutId } from "./types";
 
@@ -86,6 +88,11 @@ export interface KitchenCanvasProps {
   intro?: boolean;
   /** Change it to re-frame the kitchen from the default angle (e.g. after a kitchen is chosen). */
   fitToken?: number;
+  /** Planner: the selected cabinet key (orange frame) and the tap handler. */
+  selectedKey?: string | null;
+  onPick?: (key: string) => void;
+  /** Colour of the selection frame. */
+  accent?: string;
   onReady?: () => void;
   /** Called once if the first two seconds run below 30 fps. */
   onWeak?: () => void;
@@ -152,6 +159,9 @@ function Scene({
   reducedMotion,
   intro,
   fitToken = 0,
+  selectedKey,
+  onPick,
+  accent = "#F5821F",
   onReady,
   onWeak,
   handleRef,
@@ -168,7 +178,7 @@ function Scene({
     [
       state.layout, w0, w1, w2, state.island, state.door, state.handle, state.fridge, state.fridgePosition,
       state.led === "none", state.spots, state.pendant === "none", state.seating, state.table, state.plants, state.props,
-      dims, simple,
+      state.cabinets, dims, simple,
     ],
   );
   useEffect(() => {
@@ -384,6 +394,8 @@ function Scene({
         <Seating anchors={a} style={state.seating} />
         <Plants anchors={a} simple={simple} />
         <Props anchors={a} />
+        {onPick && !preview && <PickTargets picks={plan.picks} onPick={onPick} />}
+        {selectedKey && <SelectionFrame pick={plan.picks.find((p) => p.key === selectedKey)} color={accent} />}
       </group>
 
       <ContactShadows
@@ -851,6 +863,66 @@ function Rig({ controlsRef, cancelRef, points, pointsKey, layout, preview, reduc
     else anim.current = null;
   });
   return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Planner: tap targets and the selection frame                         */
+/* ------------------------------------------------------------------ */
+
+const PICK_GEOMETRY = new BoxGeometry(1, 1, 1);
+/** Tap targets are raycast but never drawn. */
+const PICK_MATERIAL = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+
+/**
+ * One invisible instanced box per cabinet. A tap (not a drag) selects the
+ * nearest cabinet under the finger.
+ */
+function PickTargets({ picks, onPick }: { picks: PickBox[]; onPick: (key: string) => void }) {
+  const ref = useRef<InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const m = new Matrix4();
+    const q = new Quaternion();
+    picks.forEach((p, i) => {
+      q.setFromAxisAngle(UP, p.rotY);
+      m.compose(new Vector3(...p.center), q, new Vector3(...p.size));
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.count = picks.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [picks]);
+  return (
+    <instancedMesh
+      ref={ref}
+      args={[PICK_GEOMETRY, PICK_MATERIAL, Math.max(1, picks.length)]}
+      key={picks.length}
+      frustumCulled={false}
+      onClick={(e) => {
+        // A drag to turn the kitchen also ends in a click: ignore those.
+        if (e.delta > 6 || e.instanceId === undefined) return;
+        e.stopPropagation();
+        const p = picks[e.instanceId];
+        if (p) onPick(p.key);
+      }}
+    />
+  );
+}
+
+/** Orange outline (and a faint tint) around the selected cabinet. */
+function SelectionFrame({ pick, color }: { pick?: PickBox; color: string }) {
+  if (!pick) return null;
+  const [w, h, d] = pick.size;
+  return (
+    <group position={pick.center} rotation-y={pick.rotY}>
+      <mesh scale={[w + 1.5, h + 1.5, d + 1.5]} renderOrder={5}>
+        <boxGeometry />
+        <meshBasicMaterial color={color} transparent opacity={0.16} depthWrite={false} toneMapped={false} />
+        <Edges lineWidth={4} color={color} renderOrder={6} />
+      </mesh>
+    </group>
+  );
 }
 
 /* ------------------------------------------------------------------ */

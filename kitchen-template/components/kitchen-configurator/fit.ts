@@ -27,33 +27,40 @@ export interface IslandSlot {
   pendants: number;
 }
 
-/** How many 60 cm island modules fit, and where. Null when it does not fit. */
-export function islandSlot(state: KitchenState, dims: Dimensions): IslandSlot | null {
+/** Floor stretch (x, cm) where an island can stand, given the layout and walls. */
+export function islandRange(state: KitchenState, dims: Dimensions): [number, number] {
   const [A] = state.walls;
+  if (state.layout === "I") return [20, A - 20];
+  if (state.layout === "L") return [dims.baseDepth + 90, A - 10];
+  return [dims.baseDepth + 90, A - dims.baseDepth - 90];
+}
+
+/** Longest island, cm: what the floor allows, at most 300. */
+export function islandMaxLength(state: KitchenState, dims: Dimensions) {
+  const [x0, x1] = islandRange(state, dims);
+  return Math.min(300, x1 - x0);
+}
+
+/**
+ * Island size and position. Uses the visitor's island cabinets when they
+ * fit, otherwise up to four 60 cm modules. Null when no island fits.
+ */
+export function islandSlot(state: KitchenState, dims: Dimensions): IslandSlot | null {
   const M = dims.module;
-  let x0: number;
-  let x1: number;
-  if (state.layout === "I") {
-    x0 = 20;
-    x1 = A - 20;
-  } else if (state.layout === "L") {
-    x0 = dims.baseDepth + 90;
-    x1 = A - 10;
-  } else {
-    x0 = dims.baseDepth + 90;
-    x1 = A - dims.baseDepth - 90;
-  }
-  const n = Math.min(4, Math.floor((x1 - x0) / M));
-  if (n < 2) return null;
-  const length = n * M;
+  const [x0, x1] = islandRange(state, dims);
+  if (x1 - x0 < 2 * M) return null;
+  const units = state.cabinets?.island?.base;
+  const custom = units?.length ? units.reduce((a, u) => a + u.w, 0) : 0;
+  const length = custom >= M && custom <= islandMaxLength(state, dims) + 0.5 ? custom : Math.min(4, Math.floor((x1 - x0) / M)) * M;
+  const n = Math.max(1, Math.round(length / M));
   const cx = (x0 + x1) / 2;
   return {
     n,
     x0: cx - length / 2,
     z0: dims.baseDepth + AISLE,
     length,
-    stools: Math.min(4, Math.max(2, n)),
-    pendants: n >= 3 ? 3 : 2,
+    stools: Math.min(4, Math.max(2, Math.round(length / M))),
+    pendants: length >= 170 ? 3 : 2,
   };
 }
 

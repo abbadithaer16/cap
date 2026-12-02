@@ -18,7 +18,9 @@ import { BoxGeometry, BufferGeometry, CylinderGeometry, Matrix4, PlaneGeometry, 
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { ISLAND_DEPTH, ISLAND_OVERHANG, fridgeFit, islandSlot } from "./fit";
-import type { Dimensions, DoorStyleId, FridgeId, HandleTypeId, KitchenState } from "./types";
+import { END_ID, MIN_FREE_PICK, baseSpan, islandUnits, place, runDefs, runUnits, selectionKey, wallSpan } from "./layout";
+import type { PlacedUnit, RunDef, Selection } from "./layout";
+import type { Dimensions, DoorStyleId, HandleTypeId, KitchenState, RunKey, Unit } from "./types";
 
 export type Zone = "upper" | "lower" | "island";
 
@@ -95,10 +97,20 @@ export interface KitchenPlan {
   /** Outside point the window light shines from, cm */
   windowLight: [number, number, number];
   anchors: KitchenAnchors;
+  /** Tap targets, one per cabinet (world cm, box in the run frame). */
+  picks: PickBox[];
   islandFits: boolean;
   fridgePlaced: boolean;
   /** Main wall length that would fit the chosen fridge, when it does not fit. */
   fridgeNeededWall: number | null;
+}
+
+/** Box around one cabinet, for tapping it and drawing the selection frame. */
+export interface PickBox {
+  key: string;
+  center: [number, number, number];
+  size: [number, number, number];
+  rotY: number;
 }
 
 export interface BuildOptions {
@@ -107,33 +119,10 @@ export interface BuildOptions {
 }
 
 type Side = "start" | "end";
-type CellKind = "module" | "filler" | "corner" | "hob" | "sink" | "hood" | "fridge";
-interface Cell {
-  u0: number;
-  u1: number;
-  kind: CellKind;
-}
 
-interface RunSpec {
+/** A run (see layout.ts) with its matrix into the world. */
+interface RunSpec extends RunDef {
   m: Matrix4;
-  /** rotation of the run about y, radians */
-  angle: number;
-  base: [number, number];
-  wall: [number, number];
-  cornerStart?: boolean;
-  cornerEnd?: boolean;
-  wallAtStart?: boolean;
-  wallAtEnd?: boolean;
-  exposedStart?: boolean;
-  exposedEnd?: boolean;
-  tall?: [number, number];
-  fridge?: { slot: [number, number]; kind: Exclude<FridgeId, "none"> };
-  /** Preferred position along the free part of the run, 0..1 */
-  hob?: number;
-  sink?: number;
-  worktop: [number, number];
-  splash: [number, number];
-  main?: boolean;
 }
 
 /** A worktop cell free for props, in run space. */
@@ -147,7 +136,6 @@ interface FreeCell {
 const GAP = 0.2; // half of the 4 mm gap between fronts
 const FRONT_T = 1.8; // front thickness
 const PANEL_T = 1.8; // end panel thickness
-const STANDARD_WIDTHS = [50, 45, 40, 30];
 const WINDOW = { width: 110, sill: 95, top: 215 };
 
 const rotY = (angle: number, x: number, z: number) =>
@@ -163,103 +151,16 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
   const b = new Builder(dims, state.door, state.handle);
   const D = dims.baseDepth;
   const WD = dims.wallDepth;
-  const M = dims.module;
   const H = dims.ceiling;
   const [A, B, C] = state.walls;
-  const runs: RunSpec[] = [];
+  const runs: RunSpec[] = runDefs(state, dims).map((r) => ({ ...r, m: rotY(r.angle, r.x, r.z) }));
+  const picks: PickBox[] = [];
 
   const island = state.island ? islandSlot(state, dims) : null;
   const seated = !!island && state.seating !== "none";
   const islandFar = island ? island.z0 + ISLAND_DEPTH + (seated ? ISLAND_OVERHANG + 45 : 2) : 0;
-
   const fit = fridgeFit(state, dims);
-  const fridge = fit.slot && state.fridge !== "none" ? { slot: fit.slot, kind: state.fridge } : undefined;
-
-  if (state.layout === "I") {
-    const tall = !fridge && A >= 260;
-    const end = tall ? A - M : A;
-    runs.push({
-      m: new Matrix4(),
-      angle: 0,
-      base: [0, end],
-      wall: [0, end],
-      exposedStart: true,
-      exposedEnd: true,
-      tall: tall ? [A - M, A] : undefined,
-      fridge,
-      sink: 0.2,
-      hob: 0.8,
-      worktop: [0, end],
-      splash: [0, end],
-      main: true,
-    });
-  } else if (state.layout === "L") {
-    const tall = !fridge && A >= 280;
-    const end = tall ? A - M : A;
-    runs.push({
-      m: new Matrix4(),
-      angle: 0,
-      base: [0, end],
-      wall: [0, end],
-      cornerStart: true,
-      wallAtStart: true,
-      exposedEnd: true,
-      tall: tall ? [A - M, A] : undefined,
-      fridge,
-      hob: 0.5,
-      worktop: [0, end],
-      splash: [0, end],
-      main: true,
-    });
-    runs.push({
-      m: rotY(Math.PI / 2, 0, B),
-      angle: Math.PI / 2,
-      base: [0, B - D],
-      wall: [0, B - WD],
-      exposedStart: true,
-      sink: 0.45,
-      worktop: [0, B - D - 2],
-      splash: [0, B - 1],
-    });
-  } else {
-    const tall = C >= 260;
-    const end = tall ? C - M : C;
-    runs.push({
-      m: new Matrix4(),
-      angle: 0,
-      base: [0, A],
-      wall: [0, A],
-      cornerStart: true,
-      cornerEnd: true,
-      wallAtStart: true,
-      wallAtEnd: true,
-      fridge,
-      sink: 0.5,
-      worktop: [0, A],
-      splash: [0, A],
-      main: true,
-    });
-    runs.push({
-      m: rotY(Math.PI / 2, 0, B),
-      angle: Math.PI / 2,
-      base: [0, B - D],
-      wall: [0, B - WD],
-      exposedStart: true,
-      hob: 0.5,
-      worktop: [0, B - D - 2],
-      splash: [0, B - 1],
-    });
-    runs.push({
-      m: rotY(-Math.PI / 2, A, 0),
-      angle: -Math.PI / 2,
-      base: [D, end],
-      wall: [WD, end],
-      exposedEnd: true,
-      tall: tall ? [C - M, C] : undefined,
-      worktop: [D + 2, end],
-      splash: [1, end],
-    });
-  }
+  const fridge = runs.find((r) => r.fridge)?.fridge;
 
   const anchors: KitchenAnchors = {
     pendants: [],
@@ -282,8 +183,13 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
   const wallSpots: { run: RunSpec; u: number }[] = [];
   const ledRanges: { run: RunSpec; u0: number; u1: number }[] = [];
 
-  for (const run of runs) buildRun(b, run, dims, free, wallSpots, ledRanges);
-  if (island) buildIsland(b, island, dims, seated);
+  for (const run of runs) {
+    const units = runUnits(state, run, dims);
+    const base = place(units.base, baseSpan(run, dims));
+    const wall = place(units.wall, wallSpan(run, dims));
+    buildRun(b, run, dims, { base, wall, extras: state.cabinets?.[run.key] }, { free, wallSpots, ledRanges, picks });
+  }
+  if (island) buildIsland(b, island, dims, seated, islandUnits(state, dims), picks);
 
   // LED strips under the wall units and the light they throw on the
   // backsplash and worktop (additive gradient planes).
@@ -473,6 +379,7 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
 
   return {
     geometries: b.merge(),
+    picks,
     bounds: { min: [minX, 0, 0], max: [maxX, dims.tallHeight, maxZ] },
     room: { minX: roomMinX, maxX: roomMaxX, maxZ: roomDepth },
     windowLight: [windowX - 380, 330, windowAt + 120],
@@ -505,79 +412,34 @@ function pieces(s: number, e: number, cuts: [number, number][]): [number, number
   return out.filter(([a, b]) => b - a > 0.5);
 }
 
-function splitGap(u0: number, u1: number, M: number, fillerAtStart: boolean, out: Cell[]) {
-  const len = u1 - u0;
-  if (len <= 0.5) return;
-  const n = Math.floor(len / M + 1e-6);
-  let rest = len - n * M;
-  const widths: number[] = Array.from({ length: n }, () => M);
-  if (rest >= 30 - 1e-6) {
-    const std = STANDARD_WIDTHS.find((w) => w <= rest + 1e-6) ?? 30;
-    widths.push(std);
-    rest -= std;
-  }
-  if (rest < 1 && widths.length > 0) {
-    widths[widths.length - 1] += rest;
-    rest = 0;
-  }
-  let u = u0;
-  if (fillerAtStart && rest > 0) {
-    out.push({ u0: u, u1: u + rest, kind: "filler" });
-    u += rest;
-  }
-  for (const w of widths) {
-    out.push({ u0: u, u1: u + w, kind: "module" });
-    u += w;
-  }
-  if (!fillerAtStart && rest > 0) out.push({ u0: u, u1: u + rest, kind: "filler" });
+interface RunOut {
+  free: FreeCell[];
+  wallSpots: { run: RunSpec; u: number }[];
+  ledRanges: { run: RunSpec; u0: number; u1: number }[];
+  picks: PickBox[];
 }
 
-/** Fill [s, e] around reserved cells with ~60 cm modules and fillers. */
-function layoutCells(s: number, e: number, reserved: Cell[], M: number, wallAtStart: boolean, wallAtEnd: boolean): Cell[] {
-  const sorted = [...reserved].sort((a, b) => a.u0 - b.u0);
-  const out: Cell[] = [];
-  let cursor = s;
-  let prev: Cell | null = null;
-  const solid = (c: Cell | null) => c?.kind === "corner" || c?.kind === "fridge";
-  for (let i = 0; i <= sorted.length; i++) {
-    const next = sorted[i] ?? null;
-    const gapEnd = next ? next.u0 : e;
-    const startIsWall = (cursor === s && wallAtStart) || solid(prev);
-    const endIsWall = (!next && wallAtEnd) || solid(next);
-    splitGap(cursor, gapEnd, M, startIsWall && !endIsWall, out);
-    if (next) {
-      out.push(next);
-      cursor = next.u1;
-      prev = next;
-    }
-  }
-  return out;
+/** Tap target for the cabinet [u0, u1] x [y0, y1] x [v0, v1] in a run frame. */
+function pushPick(picks: PickBox[], m: Matrix4, angle: number, sel: Selection, u0: number, u1: number, y0: number, y1: number, v0: number, v1: number) {
+  const c = toWorld(m, (u0 + u1) / 2, (y0 + y1) / 2, (v0 + v1) / 2, angle);
+  picks.push({ key: selectionKey(sel), center: [c.x, c.y, c.z], size: [u1 - u0, y1 - y0, v1 - v0], rotY: angle });
 }
 
-/** Pick a module-aligned slot of width M inside [f0, f1], avoiding `taken`. */
-function pickSlot(f0: number, f1: number, frac: number, M: number, taken: Cell[]): number | null {
-  const count = Math.floor((f1 - f0) / M + 1e-6);
-  if (count < 1) return null;
-  const k = Math.round(frac * (count - 1));
-  for (let d = 0; d < count * 2; d++) {
-    const kk = k + (d % 2 === 0 ? d / 2 : -(d + 1) / 2);
-    if (kk < 0 || kk >= count) continue;
-    const u = f0 + kk * M;
-    const clash = taken.some((t) => u < t.u1 + M * 0.99 && u + M > t.u0 - M * 0.99);
-    if (!clash) return u;
-  }
-  return null;
-}
+/** Drawer heights from the top, as fractions, by cabinet kind. */
+const DRAWERS: Partial<Record<Unit["kind"], number[]>> = {
+  drawer2: [0.42, 0.58],
+  drawer3: [0.26, 0.34, 0.4],
+  drawer4: [0.2, 0.24, 0.26, 0.3],
+};
+
 
 function buildRun(
   b: Builder,
   run: RunSpec,
   dims: Dimensions,
-  free: FreeCell[],
-  wallSpots: { run: RunSpec; u: number }[],
-  ledRanges: { run: RunSpec; u0: number; u1: number }[],
+  units: { base: PlacedUnit[]; wall: PlacedUnit[]; extras?: { tall?: Unit } },
+  out: RunOut,
 ) {
-  const M = dims.module;
   const D = dims.baseDepth;
   const WD = dims.wallDepth;
   const [s, e] = run.base;
@@ -585,39 +447,7 @@ function buildRun(
   const fridgeCut: [number, number][] = run.fridge ? [run.fridge.slot] : [];
   const fridgeAtStart = !!run.fridge && run.fridge.slot[0] <= s + 0.5;
   const fridgeAtEnd = !!run.fridge && run.fridge.slot[1] >= e - 0.5;
-
-  // Reserved cells on the base run: blind corners, fridge, sink and hob.
-  const reserved: Cell[] = [];
-  if (run.cornerStart) reserved.push({ u0: s, u1: s + D, kind: "corner" });
-  if (run.cornerEnd) reserved.push({ u0: e - D, u1: e, kind: "corner" });
-  if (run.fridge) reserved.push({ u0: run.fridge.slot[0], u1: run.fridge.slot[1], kind: "fridge" });
-  let f0 = run.cornerStart ? s + D : s;
-  let f1 = run.cornerEnd ? e - D : e;
-  if (run.fridge) {
-    if (fridgeAtStart || run.fridge.slot[0] <= f0 + 0.5) f0 = run.fridge.slot[1];
-    else f1 = run.fridge.slot[0];
-  }
-  const appliances: Cell[] = [];
-  if (run.sink !== undefined) {
-    const u = pickSlot(f0, f1, run.sink, M, appliances);
-    if (u !== null) appliances.push({ u0: u, u1: u + M, kind: "sink" });
-  }
-  if (run.hob !== undefined) {
-    const u = pickSlot(f0, f1, run.hob, M, appliances);
-    if (u !== null) appliances.push({ u0: u, u1: u + M, kind: "hob" });
-  }
-  reserved.push(...appliances);
-  const baseCells = layoutCells(s, e, reserved, M, !!run.wallAtStart, !!run.wallAtEnd);
-
-  // Drawer stacks either side of the hob.
-  const hobIndex = baseCells.findIndex((c) => c.kind === "hob");
-  const drawerIdx = new Set<number>();
-  if (hobIndex >= 0) {
-    for (const i of [hobIndex - 1, hobIndex + 1]) {
-      const c = baseCells[i];
-      if (c && c.kind === "module" && c.u1 - c.u0 >= 40) drawerIdx.add(i);
-    }
-  }
+  const sel = (zone: Selection["zone"], id?: string): Selection => ({ run: run.key, zone, id });
 
   const gola = b.handle === "gola";
   const baseTop = dims.baseHeight;
@@ -625,32 +455,32 @@ function buildRun(
   const doorBottom = dims.plinth + 0.5;
   b.zone = "lower";
 
-  // Carcass, plinth and the gola channel, around the fridge.
-  for (const [a, c] of pieces(s, e, fridgeCut)) {
+  // Carcass (hollow where a cabinet is open-fronted), plinth and gola channel, around the fridge.
+  const openCuts = units.base.filter((p) => p.unit.kind === "open").map((p): [number, number] => [p.u0, p.u1]);
+  for (const [a, c] of pieces(s, e, [...fridgeCut, ...openCuts])) {
     b.box(m, "carcass", a, c, dims.plinth, baseTop, 0, D - FRONT_T);
-    b.box(m, "carcass", a, c, 0, dims.plinth, 0, D - 5);
     if (gola) b.box(m, "gola", a, c, doorTop + 0.3, baseTop - 0.3, D - FRONT_T, D - FRONT_T + 0.6);
   }
+  for (const [a, c] of pieces(s, e, fridgeCut)) b.box(m, "carcass", a, c, 0, dims.plinth, 0, D - 5);
 
-  baseCells.forEach((c, i) => {
-    const side: Side = i % 2 === 0 ? "end" : "start";
-    if (c.kind === "corner" || c.kind === "fridge") return;
-    if (c.kind === "filler") {
-      b.box(m, "front", c.u0 + GAP, c.u1 - GAP, doorBottom, doorTop, D - FRONT_T, D);
-      return;
-    }
-    if (c.kind === "hob") {
-      buildOvenAndHob(b, m, c, dims, doorBottom, doorTop);
-      return;
-    }
-    if (c.kind === "sink") buildSink(b, m, c, dims);
-    if (drawerIdx.has(i)) b.drawers(m, c.u0, c.u1, doorBottom, doorTop, D, [0.26, 0.34, 0.4]);
-    else b.doors(m, c.u0, c.u1, doorBottom, doorTop, D, side, "base");
-    if (c.kind === "module" && c.u1 - c.u0 >= 30) {
-      const prev = baseCells[i - 1]?.kind;
-      const next = baseCells[i + 1]?.kind;
-      const near = prev === "sink" || next === "sink" ? "sink" : prev === "hob" || next === "hob" ? "hob" : null;
-      free.push({ run, u0: c.u0, u1: c.u1, next: near });
+  // Blind corners: no front of their own, but they can be tapped (corner fittings).
+  if (run.cornerStart) pushPick(out.picks, m, run.angle, sel("cornerStart"), s, s + D, 0, baseTop, 0, D);
+  if (run.cornerEnd) pushPick(out.picks, m, run.angle, sel("cornerEnd"), e - D, e, 0, baseTop, 0, D);
+
+  const list = units.base;
+  const near = (i: number) => {
+    const n = [list[i - 1]?.unit, list[i + 1]?.unit];
+    if (n.some((u) => u?.kind === "sink")) return "sink" as const;
+    if (n.some((u) => u?.hob)) return "hob" as const;
+    return null;
+  };
+  list.forEach((p, i) => {
+    const side: Side = p.index % 2 === 0 ? "end" : "start";
+    buildBaseUnit(b, m, p, dims, doorBottom, doorTop, D, side);
+    if (p.unit.kind !== "filler" || p.u1 - p.u0 >= MIN_FREE_PICK) pushPick(out.picks, m, run.angle, sel("base", p.unit.id), p.u0, p.u1, 0, baseTop, 0, D);
+    const k = p.unit.kind;
+    if ((k === "door" || k === "door2" || k.startsWith("drawer")) && !p.unit.hob && p.u1 - p.u0 >= 30) {
+      out.free.push({ run, u0: p.u0, u1: p.u1, next: near(i) });
     }
   });
 
@@ -666,54 +496,28 @@ function buildRun(
   if (run.exposedStart && !fridgeAtStart) b.box(m, "front", s - PANEL_T, s, 0, baseTop, 0, D);
   if (run.exposedEnd && !run.tall && !fridgeAtEnd) b.box(m, "front", e, e + PANEL_T, 0, baseTop, 0, D);
 
-  // Wall units, aligned with the hob for the hood, and clear of the fridge.
+  // Wall cabinets.
   b.zone = "upper";
   const [ws, we] = run.wall;
-  const wallReserved: Cell[] = [];
-  if (run.cornerStart) wallReserved.push({ u0: ws, u1: ws + WD, kind: "corner" });
-  if (run.cornerEnd) wallReserved.push({ u0: we - WD, u1: we, kind: "corner" });
-  const hob = appliances.find((a) => a.kind === "hob");
-  if (hob) wallReserved.push({ u0: hob.u0, u1: hob.u1, kind: "hood" });
-  if (run.fridge) wallReserved.push({ u0: run.fridge.slot[0], u1: run.fridge.slot[1], kind: "fridge" });
-  const wallCells = layoutCells(ws, we, wallReserved, M, !!run.wallAtStart, !!run.wallAtEnd);
   const wb = dims.wallBottom;
   const wt = dims.wallBottom + dims.wallHeight;
+  if (run.cornerStart) b.box(m, "carcass", ws, ws + WD, wb, wt, 0, WD - FRONT_T);
+  if (run.cornerEnd) b.box(m, "carcass", we - WD, we, wb, wt, 0, WD - FRONT_T);
 
   let led: [number, number] | null = null;
   const flushLed = () => {
-    if (led) ledRanges.push({ run, u0: led[0], u1: led[1] });
+    if (led) out.ledRanges.push({ run, u0: led[0], u1: led[1] });
     led = null;
   };
-  wallCells.forEach((c, i) => {
-    const side: Side = i % 2 === 0 ? "end" : "start";
-    if (c.kind === "fridge") {
-      flushLed();
-      return;
-    }
-    if (c.kind === "hood") {
-      flushLed();
-      const hoodTop = wb + 30;
-      b.box(m, "carcass", c.u0, c.u1, hoodTop, wt, 0, WD - FRONT_T);
-      b.flap(m, c.u0, c.u1, hoodTop, wt, WD);
-      b.box(m, "steel", c.u0 + 1, c.u1 - 1, wb + 15, hoodTop, 0, 48);
-      b.box(m, "glass", c.u0 + 3, c.u1 - 3, wb + 16, wb + 18, 48, 48.4);
-      b.box(m, "splash", c.u0, c.u1, wb, wb + 15, 0, 1);
-      return;
-    }
-    b.box(m, "carcass", c.u0, c.u1, wb, wt, 0, WD - FRONT_T);
-    if (c.kind === "corner") {
-      flushLed();
-      return;
-    }
-    led = led ? [led[0], c.u1] : [c.u0, c.u1];
-    const y0 = gola ? wb - 2.5 : wb + 0.2;
-    if (c.kind === "filler") {
-      b.box(m, "front", c.u0 + GAP, c.u1 - GAP, y0, wt - 0.2, WD - FRONT_T, WD);
-      return;
-    }
-    b.doors(m, c.u0, c.u1, y0, wt - 0.2, WD, side, "wall");
-    if (c.u1 - c.u0 >= 45) wallSpots.push({ run, u: (c.u0 + c.u1) / 2 });
-  });
+  for (const p of units.wall) {
+    const side: Side = p.index % 2 === 0 ? "end" : "start";
+    const isHood = p.unit.kind === "appliance";
+    if (isHood) flushLed();
+    else led = led ? [led[0], p.u1] : [p.u0, p.u1];
+    buildWallUnit(b, m, p, dims, WD, side);
+    if (p.unit.kind !== "filler" || p.u1 - p.u0 >= MIN_FREE_PICK) pushPick(out.picks, m, run.angle, sel("wall", p.unit.id), p.u0, p.u1, wb, wt, 0, WD);
+    if ((p.unit.kind === "door" || p.unit.kind === "door2") && p.u1 - p.u0 >= 45) out.wallSpots.push({ run, u: (p.u0 + p.u1) / 2 });
+  }
   flushLed();
   const wallFridgeStart = !!run.fridge && run.fridge.slot[0] <= ws + 0.5;
   const wallFridgeEnd = !!run.fridge && run.fridge.slot[1] >= we - 0.5;
@@ -727,6 +531,7 @@ function buildRun(
   if (run.tall) {
     b.zone = "lower";
     buildTall(b, m, run.tall, dims, run.exposedEnd ? "start" : "end", dims.wallBottom);
+    pushPick(out.picks, m, run.angle, sel("tall"), run.tall[0], run.tall[1], 0, dims.tallHeight, 0, D);
   }
   if (run.fridge) {
     const handleSide: Side = fridgeAtEnd ? "start" : "end";
@@ -736,7 +541,73 @@ function buildRun(
     } else {
       buildSteelFridge(b, m, run.fridge.slot, dims);
     }
+    const h = run.fridge.kind === "integrated" ? dims.tallHeight : wt + PANEL_T;
+    pushPick(out.picks, m, run.angle, sel("fridge"), run.fridge.slot[0], run.fridge.slot[1], 0, h, 0, D + 2);
   }
+}
+
+/** One base cabinet (also used for the island). */
+function buildBaseUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, doorBottom: number, doorTop: number, D: number, side: Side) {
+  const { unit, u0, u1 } = p;
+  const baseTop = dims.baseHeight;
+  switch (unit.kind) {
+    case "filler":
+      b.box(m, "front", u0 + GAP, u1 - GAP, doorBottom, doorTop, D - FRONT_T, D);
+      break;
+    case "open":
+      b.hollow(m, u0, u1, dims.plinth, baseTop, D - 0.5, [(dims.plinth + baseTop) / 2]);
+      break;
+    case "sink":
+      buildSink(b, m, u0, u1, dims);
+      b.doors(m, u0, u1, doorBottom, doorTop, D, side, "base", u1 - u0 >= 80 ? 2 : 1);
+      break;
+    case "appliance":
+      buildOven(b, m, u0, u1, dims, doorBottom, doorTop);
+      break;
+    case "drawer2":
+    case "drawer3":
+    case "drawer4":
+      b.drawers(m, u0, u1, doorBottom, doorTop, D, DRAWERS[unit.kind]!);
+      break;
+    case "door2":
+      b.doors(m, u0, u1, doorBottom, doorTop, D, side, "base", 2);
+      break;
+    default:
+      b.doors(m, u0, u1, doorBottom, doorTop, D, side, "base", 1);
+  }
+  if (unit.hob && unit.kind !== "sink") buildHob(b, m, u0, u1, dims);
+}
+
+/** One wall cabinet. */
+function buildWallUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, WD: number, side: Side) {
+  const { unit, u0, u1 } = p;
+  const wb = dims.wallBottom;
+  const wt = dims.wallBottom + dims.wallHeight;
+  const y0 = b.handle === "gola" ? wb - 2.5 : wb + 0.2;
+  if (unit.kind === "open") {
+    b.hollow(m, u0, u1, wb, wt, WD - 0.5, [wb + dims.wallHeight / 2]);
+    return;
+  }
+  if (unit.kind === "appliance") {
+    // Hood hidden under a lift-up cabinet.
+    const hoodTop = wb + 30;
+    b.box(m, "carcass", u0, u1, hoodTop, wt, 0, WD - FRONT_T);
+    b.flap(m, u0, u1, hoodTop, wt, WD);
+    b.box(m, "steel", u0 + 1, u1 - 1, wb + 15, hoodTop, 0, 48);
+    b.box(m, "glass", u0 + 3, u1 - 3, wb + 16, wb + 18, 48, 48.4);
+    b.box(m, "splash", u0, u1, wb, wb + 15, 0, 1);
+    return;
+  }
+  b.box(m, "carcass", u0, u1, wb, wt, 0, WD - FRONT_T);
+  if (unit.kind === "filler") {
+    b.box(m, "front", u0 + GAP, u1 - GAP, y0, wt - 0.2, WD - FRONT_T, WD);
+    return;
+  }
+  if (unit.kind === "lift") {
+    b.flap(m, u0, u1, wb, wt, WD);
+    return;
+  }
+  b.doors(m, u0, u1, y0, wt - 0.2, WD, side, "wall", unit.kind === "door2" ? 2 : 1);
 }
 
 /** Tall unit: pantry, or an integrated fridge with fronts matching the cabinets. */
@@ -788,22 +659,27 @@ function buildSteelFridge(b: Builder, m: Matrix4, [a, c]: [number, number], dims
   }
 }
 
-function buildOvenAndHob(b: Builder, m: Matrix4, c: Cell, dims: Dimensions, doorBottom: number, doorTop: number) {
+/** Built-in oven under the worktop: a shallow drawer, then the oven. */
+function buildOven(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensions, doorBottom: number, doorTop: number) {
   const D = dims.baseDepth;
   const ovenBottom = doorBottom + 17.5;
-  b.drawers(m, c.u0, c.u1, doorBottom, ovenBottom - 0.4, D, [1]);
-  // Built-in oven: brushed steel frame, black glass door, control strip, bar handle
-  b.box(m, "steel", c.u0 + GAP, c.u1 - GAP, ovenBottom, doorTop, D - FRONT_T, D - 0.2);
-  b.box(m, "glass", c.u0 + 2.5, c.u1 - 2.5, ovenBottom + 2, doorTop - 13, D - 0.2, D + 0.6);
-  b.box(m, "glass", c.u0 + 2.5, c.u1 - 2.5, doorTop - 8, doorTop - 2.5, D - 0.2, D + 0.3);
-  const cu = (c.u0 + c.u1) / 2;
-  b.cyl(m, "steel", "u", [cu, doorTop - 10.5, D + 2.6], 0.7, c.u1 - c.u0 - 14);
-  for (const du of [-(c.u1 - c.u0 - 16) / 2, (c.u1 - c.u0 - 16) / 2]) {
-    b.cyl(m, "steel", "v", [cu + du, doorTop - 10.5, D + 1.2], 0.45, 2.8);
-  }
-  // Hob on the worktop: black glass with four gas burners
+  b.drawers(m, u0, u1, doorBottom, ovenBottom - 0.4, D, [1]);
+  // Brushed steel frame, black glass door, control strip, bar handle.
+  b.box(m, "steel", u0 + GAP, u1 - GAP, ovenBottom, doorTop, D - FRONT_T, D - 0.2);
+  b.box(m, "glass", u0 + 2.5, u1 - 2.5, ovenBottom + 2, doorTop - 13, D - 0.2, D + 0.6);
+  b.box(m, "glass", u0 + 2.5, u1 - 2.5, doorTop - 8, doorTop - 2.5, D - 0.2, D + 0.3);
+  const cu = (u0 + u1) / 2;
+  b.cyl(m, "steel", "u", [cu, doorTop - 10.5, D + 2.6], 0.7, u1 - u0 - 14);
+  for (const du of [-(u1 - u0 - 16) / 2, (u1 - u0 - 16) / 2]) b.cyl(m, "steel", "v", [cu + du, doorTop - 10.5, D + 1.2], 0.45, 2.8);
+}
+
+/** Gas hob on the worktop: black glass with four burners. */
+function buildHob(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensions) {
+  const D = dims.baseDepth;
   const top = dims.baseHeight + dims.worktop;
-  b.box(m, "glass", c.u0 + 4, c.u1 - 4, top, top + 0.6, 6, D - 4);
+  const cu = (u0 + u1) / 2;
+  const w = Math.min(58, u1 - u0 - 2);
+  b.box(m, "glass", cu - w / 2, cu + w / 2, top, top + 0.6, 6, D - 4);
   for (const du of [-12, 12]) {
     for (const v of [18, 42]) {
       b.cyl(m, "gola", "y", [cu + du, top + 0.8, v], 5.5, 0.4, 20);
@@ -812,41 +688,49 @@ function buildOvenAndHob(b: Builder, m: Matrix4, c: Cell, dims: Dimensions, door
   }
 }
 
-function buildSink(b: Builder, m: Matrix4, c: Cell, dims: Dimensions) {
+function buildSink(b: Builder, m: Matrix4, u0: number, u1: number, dims: Dimensions) {
   const top = dims.baseHeight + dims.worktop;
-  const cu = (c.u0 + c.u1) / 2;
-  b.box(m, "steel", c.u0 + 5, c.u1 - 5, top, top + 0.3, 9, 52);
-  b.box(m, "basin", c.u0 + 8, c.u1 - 8, top + 0.3, top + 0.45, 12, 49);
+  const cu = (u0 + u1) / 2;
+  b.box(m, "steel", u0 + 5, u1 - 5, top, top + 0.3, 9, 52);
+  b.box(m, "basin", u0 + 8, u1 - 8, top + 0.3, top + 0.45, 12, 49);
   b.cyl(m, "steel", "y", [cu, top + 16, 6], 1.4, 32, 16);
   b.cyl(m, "steel", "v", [cu, top + 31, 6 + 9], 1.1, 18, 16);
 }
 
-function buildIsland(b: Builder, island: { n: number; x0: number; z0: number; length: number }, dims: Dimensions, seated: boolean) {
+function buildIsland(
+  b: Builder,
+  island: { x0: number; z0: number; length: number },
+  dims: Dimensions,
+  seated: boolean,
+  units: Unit[],
+  picks: PickBox[],
+) {
   const L = island.length;
   const Dp = ISLAND_DEPTH;
   // With seating, the fronts face the kitchen and the overhang faces the room.
+  const angle = seated ? Math.PI : 0;
   const m = seated ? rotY(Math.PI, island.x0 + L, island.z0 + Dp) : new Matrix4().setPosition(new Vector3(island.x0, 0, island.z0));
-  const M = dims.module;
   const baseTop = dims.baseHeight;
   const gola = b.handle === "gola";
   const doorTop = gola ? baseTop - 7 : baseTop - 0.5;
   const doorBottom = dims.plinth + 0.5;
   b.zone = "island";
 
-  b.box(m, "carcass", 0, L, dims.plinth, baseTop, PANEL_T, Dp - FRONT_T);
+  const placed = place(units, [0, L]).filter((p) => p.unit.id !== END_ID);
+  const openCuts = placed.filter((p) => p.unit.kind === "open").map((p): [number, number] => [p.u0, p.u1]);
+  for (const [a, c] of pieces(0, L, openCuts)) {
+    b.box(m, "carcass", a, c, dims.plinth, baseTop, PANEL_T, Dp - FRONT_T);
+    if (gola) b.box(m, "gola", a, c, doorTop + 0.3, baseTop - 0.3, Dp - FRONT_T, Dp - FRONT_T + 0.6);
+  }
   b.box(m, "carcass", 0, L, 0, dims.plinth, PANEL_T, Dp - 5);
   b.box(m, "front", 0, L, 0, baseTop, 0, PANEL_T);
   b.box(m, "front", -PANEL_T, 0, 0, baseTop, 0, Dp);
   b.box(m, "front", L, L + PANEL_T, 0, baseTop, 0, Dp);
-  if (gola) b.box(m, "gola", 0, L, doorTop + 0.3, baseTop - 0.3, Dp - FRONT_T, Dp - FRONT_T + 0.6);
 
-  for (let i = 0; i < island.n; i++) {
-    const u0 = i * M;
-    const u1 = u0 + M;
-    const inner = i > 0 && i < island.n - 1;
-    const drawers = island.n === 2 ? i === 1 : inner;
-    if (drawers) b.drawers(m, u0, u1, doorBottom, doorTop, Dp, [0.26, 0.34, 0.4]);
-    else b.doors(m, u0, u1, doorBottom, doorTop, Dp, i === 0 ? "end" : "start", "base");
+  for (const p of placed) {
+    const side: Side = p.index === 0 ? "end" : "start";
+    buildBaseUnit(b, m, p, dims, doorBottom, doorTop, Dp, side);
+    pushPick(picks, m, angle, { run: "island", zone: "base", id: p.unit.id }, p.u0, p.u1, 0, baseTop, PANEL_T, Dp);
   }
   const top = baseTop + dims.worktop;
   b.box(m, "worktop", -PANEL_T - 2, L + PANEL_T + 2, baseTop, top, seated ? -ISLAND_OVERHANG : -2, Dp + 2);
@@ -991,11 +875,25 @@ class Builder {
     this.box(m, "front", u0 + f, u1 - f, y0 + f, y1 - f, back, face - 0.8);
   }
 
-  /** Door(s) for one module. Modules of 80 cm and more get a pair. */
-  doors(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number, side: Side, zone: "base" | "wall") {
+  /**
+   * An open-fronted cabinet: sides, back, top, bottom and shelves at the
+   * given heights, in the zone's carcass material (fronts at depth `face`).
+   */
+  hollow(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number, shelves: number[] = []) {
+    const t = PANEL_T;
+    this.box(m, "carcass", u0, u0 + t, y0, y1, 0, face);
+    this.box(m, "carcass", u1 - t, u1, y0, y1, 0, face);
+    this.box(m, "carcass", u0 + t, u1 - t, y0, y0 + t, 0, face);
+    this.box(m, "carcass", u0 + t, u1 - t, y1 - t, y1, 0, face);
+    this.box(m, "carcass", u0 + t, u1 - t, y0 + t, y1 - t, 0, 1);
+    for (const y of shelves) this.box(m, "carcass", u0 + t, u1 - t, y - t / 2, y + t / 2, 1, face - 1);
+  }
+
+  /** Door(s) for one cabinet: one leaf, or a pair. */
+  doors(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number, side: Side, zone: "base" | "wall", count: 1 | 2 = 1) {
     const w = u1 - u0;
     const leaves: { a: number; b: number; side: Side }[] =
-      w >= 80
+      count === 2
         ? [
             { a: u0, b: u0 + w / 2, side: "end" },
             { a: u0 + w / 2, b: u1, side: "start" },

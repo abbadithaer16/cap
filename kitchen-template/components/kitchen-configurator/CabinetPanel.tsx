@@ -1,0 +1,187 @@
+"use client";
+
+import { ChevronLeft, ChevronRight, Plus, Trash2, Undo2 } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { END_ID, widthForSpace } from "./layout";
+import type { SelectedInfo } from "./layout";
+import { Chips, Note, SectionTitle } from "./Steps";
+import type { ConfiguratorText, KitchenConfiguratorConfig, KitchenState, PlannerConfig, Unit } from "./types";
+
+export interface CabinetPanelProps {
+  info: SelectedInfo;
+  state: KitchenState;
+  config: KitchenConfiguratorConfig;
+  planner: PlannerConfig;
+  text: ConfiguratorText;
+  /** Name of the wall (or island) the cabinet is on. */
+  where: string;
+  error: string | null;
+  idPrefix: string;
+  onEdit: (change: (u: Unit) => Unit) => void;
+  onRemove: () => void;
+  onAddHere: () => void;
+  onFridge: (kind: "integrated" | "steel") => void;
+  onUndo: () => void;
+  canUndo: boolean;
+  onDone: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+}
+
+const fmt = (n: number) => String(Math.round(n * 10) / 10);
+
+/** Cabinet editor: bottom sheet content on phones, side panel on desktop. */
+export function CabinetPanel(props: CabinetPanelProps) {
+  const { info, planner, text, error, idPrefix, onEdit } = props;
+  const t = text.planner;
+  const { unit, sel } = info;
+  const isFree = unit.kind === "filler";
+  const zone = sel.run === "island" ? t.zones.island : isFree ? t.zones.free : sel.zone === "cornerStart" || sel.zone === "cornerEnd" ? t.zones.corner : t.zones[sel.zone as "base" | "wall" | "tall" | "fridge"];
+  const inList = sel.zone === "base" || sel.zone === "wall";
+  const base = sel.zone === "base";
+  const title = inList ? `${zone} · ${fmt(unit.w)} ${t.cm}` : zone;
+  const lockedWidth = unit.kind === "sink" ? t.widthFollowsSink : base && unit.kind === "appliance" ? t.widthFollowsAppliance : null;
+
+  // Type change: keep the width, set the defaults a kind needs.
+  const setKind = (kind: Unit["kind"]) =>
+    onEdit((u) => {
+      const next: Unit = { id: u.id, w: u.w, kind, hob: u.hob ?? null, accessory: null };
+      if (kind === "sink") {
+        next.sink = u.sink ?? { size: "single60", material: "steel", tap: "chrome" };
+        next.w = planner.sinks.find((s) => s.id === next.sink!.size)?.w ?? 60;
+        next.hob = null;
+      }
+      if (base && kind === "appliance") {
+        next.appliance = u.appliance ?? "oven";
+        next.w = planner.appliances.find((a) => a.id === next.appliance)?.w ?? 60;
+      }
+      if (!base && kind === "appliance") next.hood = u.hood ?? "hidden";
+      if (kind === "glass") next.glass = u.glass ?? { type: "clear", frame: "black", led: true };
+      return next;
+    });
+
+  const kinds = sel.zone === "wall" ? planner.wall : planner.base;
+  const freeMin = Math.min(...planner.widths);
+
+  let body: ReactNode = null;
+  if (isFree) {
+    const w = widthForSpace(unit.w, planner);
+    body = (
+      <div className="space-y-3">
+        <p className="text-sm text-ink">{t.freeSpace.replace("{free}", fmt(unit.w))}</p>
+        {w ? (
+          <button
+            type="button"
+            onClick={props.onAddHere}
+            className="inline-flex min-h-11 items-center gap-2 rounded-md bg-accent px-4 text-sm font-bold text-white hover:bg-accent-hover"
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            {t.addHere}
+          </button>
+        ) : (
+          <Note>{t.tooNarrow.replace("{min}", String(freeMin))}</Note>
+        )}
+      </div>
+    );
+  } else if (sel.zone === "fridge") {
+    const current = props.state.fridge === "integrated" ? "integrated" : "freestanding";
+    body = (
+      <div className="space-y-3">
+        <Chips
+          name={`${idPrefix}-fridge-kind`}
+          options={planner.fridges}
+          value={current}
+          onChange={(v) => props.onFridge(v === "integrated" ? "integrated" : "steel")}
+        />
+        <Note>{t.fridgeNote}</Note>
+      </div>
+    );
+  } else if (sel.zone === "cornerStart" || sel.zone === "cornerEnd") {
+    body = <Note>{t.cornerNote}</Note>;
+  } else if (sel.zone === "tall") {
+    body = (
+      <section className="space-y-2.5">
+        <SectionTitle>{t.type}</SectionTitle>
+        <Chips name={`${idPrefix}-tall`} options={planner.tall} value={unit.kind as "pantry"} onChange={(v) => onEdit((u) => ({ ...u, kind: v, accessory: null }))} />
+      </section>
+    );
+  } else {
+    const widths = planner.widths.includes(Math.round(unit.w)) ? planner.widths : [...planner.widths, Math.round(unit.w)].sort((a, b) => a - b);
+    body = (
+      <div className="space-y-5">
+        <section className="space-y-2.5">
+          <SectionTitle>{t.type}</SectionTitle>
+          <Chips name={`${idPrefix}-kind`} options={kinds as { id: Unit["kind"]; label: string }[]} value={unit.kind} onChange={setKind} />
+        </section>
+        <section className="space-y-2.5">
+          <SectionTitle>{t.width}</SectionTitle>
+          {lockedWidth ? (
+            <Note>{lockedWidth}</Note>
+          ) : (
+            <Chips
+              name={`${idPrefix}-width`}
+              options={widths.map((w) => ({ id: String(w), label: `${w} ${t.cm}` }))}
+              value={String(Math.round(unit.w))}
+              onChange={(v) => onEdit((u) => ({ ...u, w: Number(v) }))}
+            />
+          )}
+          {error && (
+            <p role="alert" className="rounded-md border border-accent/60 bg-accent/10 px-3 py-2 text-sm leading-relaxed text-ink">
+              {error}
+            </p>
+          )}
+          {!error && info.free > 0.5 && <p className="text-xs text-muted">{t.freeSpace.replace("{free}", fmt(info.free))}</p>}
+        </section>
+        {unit.id !== END_ID && (
+          <button
+            type="button"
+            onClick={props.onRemove}
+            className="inline-flex min-h-11 items-center gap-2 rounded-md px-1 text-sm font-bold text-muted hover:text-ink"
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+            {t.remove}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 border-b border-line/25 px-4 py-2 lg:px-6 lg:py-4">
+        <div className="min-w-0 flex-1">
+          <h2 id={`${idPrefix}-cab-title`} className="truncate font-display text-base font-bold text-ink lg:text-lg">
+            {title}
+          </h2>
+          <p className="truncate text-xs text-muted">{props.where}</p>
+        </div>
+        <button
+          type="button"
+          onClick={props.onUndo}
+          disabled={!props.canUndo}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-ink/20 px-3 text-sm font-bold text-ink hover:border-ink disabled:opacity-40"
+        >
+          <Undo2 className="size-4 rtl:-scale-x-100" aria-hidden="true" />
+          {t.undo}
+        </button>
+        <button type="button" onClick={props.onDone} className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 text-sm font-bold text-white hover:bg-accent-hover">
+          {t.done}
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-3 lg:px-6" aria-labelledby={`${idPrefix}-cab-title`} role="region">
+        {body}
+        <div className="mt-5 flex items-center justify-between">
+          <button type="button" onClick={props.onPrev} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-sm text-muted hover:text-ink">
+            <ChevronLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
+            {t.previous}
+          </button>
+          <button type="button" onClick={props.onNext} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-sm text-muted hover:text-ink">
+            {t.next}
+            <ChevronRight className="size-4 rtl:rotate-180" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

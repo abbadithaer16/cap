@@ -39,7 +39,7 @@ export function swatchStyle(c: CabinetColor): CSSProperties {
   return { backgroundColor: c.color };
 }
 
-function SectionTitle({ children }: { children: ReactNode }) {
+export function SectionTitle({ children }: { children: ReactNode }) {
   return <h3 className="mb-2.5 font-display text-sm font-bold text-ink">{children}</h3>;
 }
 
@@ -54,7 +54,7 @@ function Tile({ name, checked, onSelect, children }: { name: string; checked: bo
 }
 
 /** Pill-shaped radio group for short text options. */
-function Chips<T extends string>({
+export function Chips<T extends string>({
   name,
   options,
   value,
@@ -85,7 +85,7 @@ function Chips<T extends string>({
   );
 }
 
-function Switch({ label, hint, checked, disabled, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
+export function Switch({ label, hint, checked, disabled, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
   return (
     <button
       type="button"
@@ -109,7 +109,7 @@ function Switch({ label, hint, checked, disabled, onChange }: { label: string; h
   );
 }
 
-function Swatch({
+export function Swatch({
   name,
   checked,
   onSelect,
@@ -134,7 +134,7 @@ function Swatch({
   );
 }
 
-function Note({ children }: { children: ReactNode }) {
+export function Note({ children }: { children: ReactNode }) {
   return (
     <p className="flex items-start gap-2 rounded-md bg-page px-3 py-2 text-xs leading-relaxed text-muted">
       <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
