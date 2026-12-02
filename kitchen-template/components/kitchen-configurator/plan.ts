@@ -20,7 +20,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { ISLAND_DEPTH, ISLAND_OVERHANG, fridgeFit, islandSlot } from "./fit";
 import { END_ID, MIN_FREE_PICK, baseSpan, islandUnits, place, runDefs, runUnits, selectionKey, wallSpan } from "./layout";
 import type { PlacedUnit, RunDef, Selection } from "./layout";
-import type { Dimensions, DoorStyleId, HandleTypeId, KitchenState, RunKey, Unit } from "./types";
+import type { Dimensions, DoorStyleId, FrameId, GlassType, HandleTypeId, KitchenState, Unit } from "./types";
 
 export type Zone = "upper" | "lower" | "island";
 
@@ -43,7 +43,16 @@ export type MatKey =
   | "wall"
   | "ceiling"
   | "frame"
-  | "sky";
+  | "sky"
+  | "glassClear"
+  | "glassFrosted"
+  | "glassFluted"
+  | "glassSmoked"
+  | "frameBlack"
+  | "frameBronze"
+  | "frameGold"
+  | "cabLed"
+  | "cabGlow";
 
 /** Materials whose textures need continuous world-space UVs. */
 const TEXTURED: ReadonlySet<MatKey> = new Set<MatKey>([
@@ -55,7 +64,12 @@ const TEXTURED: ReadonlySet<MatKey> = new Set<MatKey>([
   "carcassIsland",
   "worktop",
   "splash",
+  "glassFluted",
 ]);
+
+/** Glass and frame materials of glass-door cabinets, by catalogue id. */
+const GLASS_KEYS: Record<GlassType, MatKey> = { clear: "glassClear", frosted: "glassFrosted", fluted: "glassFluted", smoked: "glassSmoked" };
+const FRAME_KEYS: Record<FrameId, MatKey> = { black: "frameBlack", bronze: "frameBronze", gold: "frameGold" };
 
 /** A point in world centimetres plus a rotation about y (radians). */
 export interface Placement {
@@ -598,6 +612,26 @@ function buildWallUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, 
     b.box(m, "splash", u0, u1, wb, wb + 15, 0, 1);
     return;
   }
+  if (unit.kind === "glass") {
+    // Hollow cabinet with two shelves, seen through framed glass doors.
+    const h = wt - wb;
+    b.hollow(m, u0, u1, wb, wt, WD - FRONT_T, [wb + h / 3, wb + (2 * h) / 3]);
+    const glass = unit.glass ?? { type: "clear", frame: "black", led: false };
+    if (glass.led) {
+      b.box(m, "cabLed", u0 + 3, u1 - 3, wt - PANEL_T - 0.6, wt - PANEL_T - 0.1, WD - 9, WD - 6);
+      b.plane(m, "cabGlow", u0 + PANEL_T, u1 - PANEL_T, wb + PANEL_T, wt - PANEL_T, 1.2, "vertical");
+    }
+    const leaves = u1 - u0 >= 80 ? 2 : 1;
+    const step = (u1 - u0) / leaves;
+    for (let k = 0; k < leaves; k++) {
+      const a = u0 + k * step + GAP;
+      const c = u0 + (k + 1) * step - GAP;
+      b.glassDoor(m, a, c, y0, wt - 0.2, WD, FRAME_KEYS[glass.frame], GLASS_KEYS[glass.type]);
+      const leafSide: Side = leaves === 2 ? (k === 0 ? "end" : "start") : side;
+      if (b.handle !== "gola") b.handleAt(m, leafSide === "end" ? c - 4 : a + 4, y0 + 6 + 8, WD, "y", 16);
+    }
+    return;
+  }
   b.box(m, "carcass", u0, u1, wb, wt, 0, WD - FRONT_T);
   if (unit.kind === "filler") {
     b.box(m, "front", u0 + GAP, u1 - GAP, y0, wt - 0.2, WD - FRONT_T, WD);
@@ -887,6 +921,17 @@ class Builder {
     this.box(m, "carcass", u0 + t, u1 - t, y1 - t, y1, 0, face);
     this.box(m, "carcass", u0 + t, u1 - t, y0 + t, y1 - t, 0, 1);
     for (const y of shelves) this.box(m, "carcass", u0 + t, u1 - t, y - t / 2, y + t / 2, 1, face - 1);
+  }
+
+  /** Glass door: a slim metal frame (face at v = face) around a glass pane. */
+  glassDoor(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number, frame: MatKey, glass: MatKey) {
+    const f = 2.2;
+    const back = face - FRONT_T;
+    this.box(m, frame, u0, u0 + f, y0, y1, back, face);
+    this.box(m, frame, u1 - f, u1, y0, y1, back, face);
+    this.box(m, frame, u0 + f, u1 - f, y0, y0 + f, back, face);
+    this.box(m, frame, u0 + f, u1 - f, y1 - f, y1, back, face);
+    this.box(m, glass, u0 + f, u1 - f, y0 + f, y1 - f, face - 1.2, face - 0.8);
   }
 
   /** Door(s) for one cabinet: one leaf, or a pair. */

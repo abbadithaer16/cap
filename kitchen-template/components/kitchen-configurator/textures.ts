@@ -418,3 +418,21 @@ export function rampTexture(kind: "linear" | "radial"): Texture {
     return t;
   });
 }
+
+/**
+ * Fluted (reeded) glass: one rounded rib per tile, light in the middle and
+ * darker at the edges. Tiles every 2.5 cm across the pane.
+ */
+export function flutedTexture(): Texture {
+  return cached("fluted", () => {
+    const { c, ctx } = canvas(32, 4);
+    const g = ctx.createLinearGradient(0, 0, 32, 0);
+    g.addColorStop(0, "#9aa3a6");
+    g.addColorStop(0.35, "#eef2f2");
+    g.addColorStop(0.65, "#ffffff");
+    g.addColorStop(1, "#8d9699");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 32, 4);
+    return toTexture(c, [2.5, 100]);
+  });
+}

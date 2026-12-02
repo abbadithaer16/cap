@@ -9,7 +9,7 @@ import { AdditiveBlending, Color, DoubleSide, MeshBasicMaterial, MeshPhysicalMat
 import type { Material } from "three";
 
 import type { MatKey } from "./plan";
-import { brushedTexture, rampTexture, subwayTexture, woodTexture, worktopTexture } from "./textures";
+import { brushedTexture, flutedTexture, rampTexture, subwayTexture, woodTexture, worktopTexture } from "./textures";
 import type { BacksplashOption, CabinetColor, HandleColorOption, PaintFinishId, WorktopOption } from "./types";
 
 type Group<K extends MatKey> = Record<K, Material>;
@@ -77,9 +77,36 @@ export function wallMaterial(color: string) {
   return new MeshStandardMaterial({ color, roughness: 0.95 });
 }
 
+type StaticKey =
+  | "gola" | "steel" | "glass" | "basin" | "ceiling" | "frame" | "sky"
+  | "glassClear" | "glassFrosted" | "glassFluted" | "glassSmoked"
+  | "frameBlack" | "frameBronze" | "frameGold" | "cabLed" | "cabGlow";
+
+/** Cabinet glass: light, see-through panes (no extra render pass, so phones stay smooth). */
+function cabinetGlass(color: string, opacity: number, roughness: number, map?: ReturnType<typeof flutedTexture>) {
+  return new MeshStandardMaterial({ color, ...(map ? { map } : {}), transparent: true, opacity, roughness, metalness: 0.1, depthWrite: false });
+}
+
 /** Materials that never change with the design. */
-export function staticMaterials(): Group<"gola" | "steel" | "glass" | "basin" | "ceiling" | "frame" | "sky"> {
+export function staticMaterials(): Group<StaticKey> {
   return {
+    glassClear: cabinetGlass("#dfe9ec", 0.16, 0.04),
+    glassFrosted: cabinetGlass("#f1f3f3", 0.72, 0.85),
+    glassFluted: cabinetGlass("#ffffff", 0.62, 0.3, flutedTexture()),
+    glassSmoked: cabinetGlass("#3a3530", 0.6, 0.06),
+    frameBlack: new MeshStandardMaterial({ color: "#1c1c1c", metalness: 0.6, roughness: 0.4 }),
+    frameBronze: new MeshStandardMaterial({ color: "#8c6a43", metalness: 0.85, roughness: 0.35 }),
+    frameGold: new MeshStandardMaterial({ color: "#c9a55c", metalness: 1, roughness: 0.28 }),
+    cabLed: new MeshBasicMaterial({ color: "#ffd9a8", toneMapped: false }),
+    // Soft glow on the back panel behind the glass (brighter at night).
+    cabGlow: new MeshBasicMaterial({
+      map: rampTexture("radial"),
+      color: "#ffcf96",
+      transparent: true,
+      opacity: 0.4,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    }),
     gola: new MeshStandardMaterial({ color: "#3b3d40", metalness: 0.7, roughness: 0.4 }),
     // Brushed stainless: streaked colour map, fairly rough metal.
     steel: new MeshStandardMaterial({ map: brushedTexture(), color: "#e3e6e9", metalness: 0.9, roughness: 0.3 }),

@@ -293,6 +293,10 @@ export interface ConfiguratorText {
     widthFollowsAppliance: string;
     cornerNote: string;
     fridgeNote: string;
+    glass: string;
+    frame: string;
+    led: string;
+    ledHint: string;
   };
   /** "Start from one of our kitchens" strip above the 3D view. */
   startTitle: string;

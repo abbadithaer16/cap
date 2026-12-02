@@ -287,6 +287,7 @@ function Scene({
       (scene.fog as Fog).color.copy(scene.background as Color);
       (statics.sky as MeshBasicMaterial).color.copy(DAY_SKY).lerp(NIGHT_SKY, t);
       (leds.ledWash as MeshBasicMaterial).opacity = mix(0.16, 0.85);
+      (statics.cabGlow as MeshBasicMaterial).opacity = mix(0.4, 1);
       glowMat.color.copy(WARM).multiplyScalar(mix(0.45, 1.6));
       spotMat.color.set("#fff4e2").multiplyScalar(mix(0.6, 1.6));
       poolMat.opacity = mix(0, 0.65);
@@ -374,8 +375,8 @@ function Scene({
       <group scale={0.01}>
         <Room plan={plan} floorId={state.floor} config={config} />
         {(Object.keys(plan.geometries) as MatKey[]).map((key) => {
-          const casts = !["led", "ledWash", "wall", "ceiling", "sky", "frame"].includes(key);
-          const receives = !["led", "ledWash", "sky"].includes(key);
+          const casts = !NO_SHADOW.has(key);
+          const receives = !["led", "ledWash", "sky", "cabLed", "cabGlow"].includes(key);
           return (
             <mesh
               key={key}
@@ -870,6 +871,8 @@ function Rig({ controlsRef, cancelRef, points, pointsKey, layout, preview, reduc
 /* ------------------------------------------------------------------ */
 
 const PICK_GEOMETRY = new BoxGeometry(1, 1, 1);
+/** Light, glass and room surfaces that should not cast shadows. */
+const NO_SHADOW = new Set<string>(["led", "ledWash", "wall", "ceiling", "sky", "frame", "glassClear", "glassFrosted", "glassFluted", "glassSmoked", "cabLed", "cabGlow"]);
 /** Tap targets are raycast but never drawn. */
 const PICK_MATERIAL = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 

@@ -5,8 +5,8 @@ import type { ReactNode } from "react";
 
 import { END_ID, widthForSpace } from "./layout";
 import type { SelectedInfo } from "./layout";
-import { Chips, Note, SectionTitle } from "./Steps";
-import type { ConfiguratorText, KitchenConfiguratorConfig, KitchenState, PlannerConfig, Unit } from "./types";
+import { Chips, Note, SectionTitle, Swatch, Switch } from "./Steps";
+import type { ConfiguratorText, GlassSpec, KitchenConfiguratorConfig, KitchenState, PlannerConfig, Unit } from "./types";
 
 export interface CabinetPanelProps {
   info: SelectedInfo;
@@ -133,6 +133,7 @@ export function CabinetPanel(props: CabinetPanelProps) {
           )}
           {!error && info.free > 0.5 && <p className="text-xs text-muted">{t.freeSpace.replace("{free}", fmt(info.free))}</p>}
         </section>
+        {unit.kind === "glass" && <GlassOptions {...props} />}
         {unit.id !== END_ID && (
           <button
             type="button"
@@ -182,6 +183,39 @@ export function CabinetPanel(props: CabinetPanelProps) {
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+const DEFAULT_GLASS: GlassSpec = { type: "clear", frame: "black", led: true };
+
+/** Glass door: glass type, frame colour, LED inside. */
+function GlassOptions({ info, planner, text, idPrefix, onEdit }: CabinetPanelProps) {
+  const t = text.planner;
+  const g = info.unit.glass ?? DEFAULT_GLASS;
+  const set = (patch: Partial<GlassSpec>) => onEdit((u) => ({ ...u, glass: { ...(u.glass ?? DEFAULT_GLASS), ...patch } }));
+  return (
+    <div className="space-y-5">
+      <section className="space-y-2.5">
+        <SectionTitle>{t.glass}</SectionTitle>
+        <Chips name={`${idPrefix}-glass`} options={planner.glass} value={g.type} onChange={(v) => set({ type: v })} />
+      </section>
+      <fieldset>
+        <legend className="mb-3 font-display text-sm font-bold text-ink">{t.frame}</legend>
+        <div className="flex flex-wrap gap-x-2 gap-y-3">
+          {planner.frames.map((f) => (
+            <Swatch
+              key={f.id}
+              name={`${idPrefix}-frame`}
+              checked={g.frame === f.id}
+              onSelect={() => set({ frame: f.id })}
+              style={{ backgroundColor: f.color }}
+              label={f.label}
+            />
+          ))}
+        </div>
+      </fieldset>
+      <Switch label={t.led} hint={t.ledHint} checked={g.led} onChange={(v) => set({ led: v })} />
     </div>
   );
 }
