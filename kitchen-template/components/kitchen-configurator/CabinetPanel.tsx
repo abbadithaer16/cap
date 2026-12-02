@@ -1,9 +1,9 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Plus, Trash2, Undo2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, DoorClosed, DoorOpen, Plus, Trash2, Undo2 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { END_ID, widthForSpace } from "./layout";
+import { END_ID, accessoryTargets, canOpen, widthForSpace } from "./layout";
 import type { SelectedInfo } from "./layout";
 import { Chips, Note, SectionTitle, Swatch, Switch } from "./Steps";
 import { DEFAULT_SINK } from "./layout";
@@ -28,6 +28,9 @@ export interface CabinetPanelProps {
   onDone: () => void;
   onPrev: () => void;
   onNext: () => void;
+  /** Whether the cabinet is shown open in 3D, and the toggle. */
+  isOpen: boolean;
+  onToggleOpen: () => void;
 }
 
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
@@ -102,16 +105,26 @@ export function CabinetPanel(props: CabinetPanelProps) {
       </div>
     );
   } else if (sel.zone === "cornerStart" || sel.zone === "cornerEnd") {
-    body = <Note>{t.cornerNote}</Note>;
+    body = (
+      <div className="space-y-5">
+        <Note>{t.cornerNote}</Note>
+        <AccessoryOptions {...props} />
+      </div>
+    );
   } else if (sel.zone === "tall") {
     body = (
       <section className="space-y-2.5">
         <SectionTitle>{t.type}</SectionTitle>
         <Chips name={`${idPrefix}-tall`} options={planner.tall} value={unit.kind as "pantry"} onChange={(v) => onEdit((u) => ({ ...u, kind: v, accessory: null }))} />
+        <div className="pt-3">
+          <AccessoryOptions {...props} />
+        </div>
       </section>
     );
   } else {
-    const widths = planner.widths.includes(Math.round(unit.w)) ? planner.widths : [...planner.widths, Math.round(unit.w)].sort((a, b) => a - b);
+    const narrow = planner.accessories.find((a) => a.id === unit.accessory)?.widths;
+    const list = narrow?.length ? narrow : planner.widths;
+    const widths = list.includes(Math.round(unit.w)) ? list : [...list, Math.round(unit.w)].sort((a, b) => a - b);
     body = (
       <div className="space-y-5">
         <section className="space-y-2.5">
@@ -137,6 +150,7 @@ export function CabinetPanel(props: CabinetPanelProps) {
         {base && unit.kind === "appliance" && <ApplianceOptions {...props} />}
         {base && HOB_KINDS.has(unit.kind) && unit.appliance !== "cooker" && unit.appliance !== "dishwasher" && <HobOptions {...props} />}
         {sel.zone === "wall" && unit.kind === "appliance" && <HoodOptions {...props} />}
+        <AccessoryOptions {...props} />
         {unit.id !== END_ID && (
           <button
             type="button"
@@ -174,6 +188,19 @@ export function CabinetPanel(props: CabinetPanelProps) {
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-3 lg:px-6" aria-labelledby={`${idPrefix}-cab-title`} role="region">
+        {canOpen(sel, unit) && (
+          <button
+            type="button"
+            onClick={props.onToggleOpen}
+            aria-pressed={props.isOpen}
+            className={`mb-4 inline-flex min-h-11 items-center gap-2 rounded-md px-4 text-sm font-bold transition-colors ${
+              props.isOpen ? "bg-ink text-white" : "border border-ink/25 text-ink hover:border-ink"
+            }`}
+          >
+            {props.isOpen ? <DoorClosed className="size-4" aria-hidden="true" /> : <DoorOpen className="size-4 rtl:-scale-x-100" aria-hidden="true" />}
+            {props.isOpen ? t.close : t.open}
+          </button>
+        )}
         {body}
         <div className="mt-5 flex items-center justify-between">
           <button type="button" onClick={props.onPrev} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-sm text-muted hover:text-ink">
@@ -347,6 +374,33 @@ function HoodOptions({ info, planner, text, idPrefix, onEdit, error }: CabinetPa
         onChange={(v) => onEdit((u) => ({ ...u, hood: v, w: planner.hoods.find((h) => h.id === v)?.w ?? u.w }))}
       />
       <FitMessage error={error} free={info.free} text={text} />
+    </section>
+  );
+}
+
+/** One accessory per cabinet, from the ones that fit its type (catalog.ts `on`). */
+function AccessoryOptions({ info, planner, text, idPrefix, onEdit }: CabinetPanelProps) {
+  const targets = accessoryTargets(info.sel, info.unit);
+  const options = planner.accessories.filter((a) => a.on.some((o) => targets.includes(o)));
+  if (!options.length) return null;
+  const current = info.unit.accessory ?? "none";
+  return (
+    <section className="space-y-2.5">
+      <SectionTitle>{text.planner.accessory}</SectionTitle>
+      <Chips
+        name={`${idPrefix}-accessory`}
+        options={[{ id: "none", label: text.planner.none }, ...options]}
+        value={current}
+        onChange={(v) =>
+          onEdit((u) => {
+            if (v === "none") return { ...u, accessory: null };
+            const widths = options.find((a) => a.id === v)?.widths;
+            // Narrow pull-outs (bottles, spices) take one of their widths.
+            const w = widths?.length && !widths.includes(Math.round(u.w)) ? (widths.includes(20) ? 20 : widths[0]) : u.w;
+            return { ...u, accessory: v as Unit["accessory"], w };
+          })
+        }
+      />
     </section>
   );
 }

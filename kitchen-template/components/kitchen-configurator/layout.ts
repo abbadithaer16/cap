@@ -10,7 +10,7 @@
  * space a wider cabinet can take.
  */
 import { FRIDGE_STEEL_SLOT, fridgeFit, islandMaxLength, islandSlot } from "./fit";
-import type { Dimensions, KitchenState, LayoutId, PlannerConfig, RunCabinets, RunKey, SinkSpec, Unit } from "./types";
+import type { AccessoryTarget, Dimensions, KitchenState, LayoutId, PlannerConfig, RunCabinets, RunKey, SinkSpec, Unit } from "./types";
 
 export type WallRunKey = Exclude<RunKey, "island">;
 export type Zone = "base" | "wall";
@@ -687,4 +687,27 @@ export function selectableKeys(state: KitchenState, dims: Dimensions): string[] 
     for (const u of islandUnits(state, dims)) keys.push(selectionKey({ run: "island", zone: "base", id: u.id }));
   }
   return keys;
+}
+
+/** Whether "Open" can show the inside of this cabinet. */
+export function canOpen(sel: Pick<Selection, "zone">, unit: Unit): boolean {
+  if (sel.zone === "base") return ["door", "door2", "drawer2", "drawer3", "drawer4", "sink"].includes(unit.kind);
+  if (sel.zone === "wall") return ["door", "door2", "glass", "lift"].includes(unit.kind);
+  if (sel.zone === "tall") return unit.kind === "pantry";
+  if (sel.zone === "cornerStart" || sel.zone === "cornerEnd") return unit.accessory === "magicCorner";
+  return false;
+}
+
+/** Which accessory groups (catalog.ts `on`) fit this cabinet. */
+export function accessoryTargets(sel: Pick<Selection, "zone">, unit: Unit): AccessoryTarget[] {
+  if (sel.zone === "base") {
+    if (unit.kind === "door" || unit.kind === "door2") return ["base"];
+    if (unit.kind === "sink") return ["sink"];
+    if (unit.kind === "drawer2" || unit.kind === "drawer3" || unit.kind === "drawer4") return ["drawers"];
+    return [];
+  }
+  if (sel.zone === "wall") return unit.kind === "door" || unit.kind === "door2" || unit.kind === "glass" ? ["wall"] : [];
+  if (sel.zone === "tall") return unit.kind === "pantry" ? ["pantry"] : [];
+  if (sel.zone === "cornerStart" || sel.zone === "cornerEnd") return ["corner"];
+  return [];
 }

@@ -18,10 +18,10 @@ import { BoxGeometry, BufferGeometry, CylinderGeometry, Matrix4, PlaneGeometry, 
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { ISLAND_DEPTH, ISLAND_OVERHANG, fridgeFit, islandSlot } from "./fit";
-import { END_ID, MIN_FREE_PICK, baseSpan, islandUnits, place, runDefs, runUnits, selectionKey, wallSpan } from "./layout";
+import { END_ID, MIN_FREE_PICK, baseSpan, canOpen, islandUnits, place, runDefs, runUnits, selectionKey, wallSpan } from "./layout";
 import type { PlacedUnit, RunDef, Selection } from "./layout";
 import { DEFAULT_SINK } from "./layout";
-import type { Dimensions, DoorStyleId, FrameId, GlassType, HandleTypeId, HobId, KitchenState, SinkSize, SinkSpec, TapId, Unit } from "./types";
+import type { AccessoryId, Dimensions, DoorStyleId, FrameId, GlassType, HandleTypeId, HobId, KitchenState, SinkSize, SinkSpec, TapId, Unit } from "./types";
 
 export type Zone = "upper" | "lower" | "island";
 
@@ -123,6 +123,8 @@ export interface KitchenPlan {
   anchors: KitchenAnchors;
   /** Tap targets, one per cabinet (world cm, box in the run frame). */
   picks: PickBox[];
+  /** Moving parts of the opened cabinet (empty when none is open). */
+  openParts: OpenPart[];
   islandFits: boolean;
   fridgePlaced: boolean;
   /** Main wall length that would fit the chosen fridge, when it does not fit. */
@@ -135,11 +137,25 @@ export interface PickBox {
   center: [number, number, number];
   size: [number, number, number];
   rotY: number;
+  /** Accessory fitted inside (shown as a small icon on the cabinet). */
+  accessory?: AccessoryId | null;
+}
+
+/**
+ * A moving front of the opened cabinet (door leaf, drawer, pull-out, lift-up
+ * door) with what moves with it. Geometry is relative to `pivot` (world cm).
+ */
+export interface OpenPart {
+  geometries: Partial<Record<MatKey, BufferGeometry>>;
+  pivot: [number, number, number];
+  motion: { kind: "hinge"; axis: [number, number, number]; angle: number } | { kind: "slide"; dir: [number, number, number]; distance: number };
 }
 
 export interface BuildOptions {
   /** Fewer leaves, no trailing plant. */
   simple?: boolean;
+  /** Selection key of the cabinet shown open (its fronts become OpenParts). */
+  open?: string | null;
 }
 
 type Side = "start" | "end";
@@ -179,6 +195,8 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
   const [A, B, C] = state.walls;
   const runs: RunSpec[] = runDefs(state, dims).map((r) => ({ ...r, m: rotY(r.angle, r.x, r.z) }));
   const picks: PickBox[] = [];
+  const openParts: OpenPart[] = [];
+  const open = options.open ?? null;
 
   const island = state.island ? islandSlot(state, dims) : null;
   const seated = !!island && state.seating !== "none";
@@ -211,9 +229,9 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
     const units = runUnits(state, run, dims);
     const base = place(units.base, baseSpan(run, dims));
     const wall = place(units.wall, wallSpan(run, dims));
-    buildRun(b, run, dims, { base, wall, extras: state.cabinets?.[run.key] }, { free, wallSpots, ledRanges, picks });
+    buildRun(b, run, dims, { base, wall, extras: state.cabinets?.[run.key] }, { free, wallSpots, ledRanges, picks, openParts, open });
   }
-  if (island) buildIsland(b, island, dims, seated, islandUnits(state, dims), picks);
+  if (island) buildIsland(b, island, dims, seated, islandUnits(state, dims), { picks, openParts, open });
 
   // LED strips under the wall units and the light they throw on the
   // backsplash and worktop (additive gradient planes).
@@ -405,6 +423,7 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
   return {
     geometries: b.merge(),
     picks,
+    openParts,
     bounds: { min: [minX, 0, 0], max: [maxX, dims.tallHeight, maxZ] },
     room: { minX: roomMinX, maxX: roomMaxX, maxZ: roomDepth },
     windowLight: [windowX - 380, 330, windowAt + 120],
@@ -442,12 +461,27 @@ interface RunOut {
   wallSpots: { run: RunSpec; u: number }[];
   ledRanges: { run: RunSpec; u0: number; u1: number }[];
   picks: PickBox[];
+  openParts: OpenPart[];
+  /** Selection key of the cabinet shown open. */
+  open: string | null;
 }
 
 /** Tap target for the cabinet [u0, u1] x [y0, y1] x [v0, v1] in a run frame. */
-function pushPick(picks: PickBox[], m: Matrix4, angle: number, sel: Selection, u0: number, u1: number, y0: number, y1: number, v0: number, v1: number) {
+function pushPick(
+  picks: PickBox[],
+  m: Matrix4,
+  angle: number,
+  sel: Selection,
+  u0: number,
+  u1: number,
+  y0: number,
+  y1: number,
+  v0: number,
+  v1: number,
+  accessory?: AccessoryId | null,
+) {
   const c = toWorld(m, (u0 + u1) / 2, (y0 + y1) / 2, (v0 + v1) / 2, angle);
-  picks.push({ key: selectionKey(sel), center: [c.x, c.y, c.z], size: [u1 - u0, y1 - y0, v1 - v0], rotY: angle });
+  picks.push({ key: selectionKey(sel), center: [c.x, c.y, c.z], size: [u1 - u0, y1 - y0, v1 - v0], rotY: angle, accessory });
 }
 
 /** Drawer heights from the top, as fractions, by cabinet kind. */
@@ -462,7 +496,7 @@ function buildRun(
   b: Builder,
   run: RunSpec,
   dims: Dimensions,
-  units: { base: PlacedUnit[]; wall: PlacedUnit[]; extras?: { tall?: Unit } },
+  units: { base: PlacedUnit[]; wall: PlacedUnit[]; extras?: { tall?: Unit; cornerStart?: Unit; cornerEnd?: Unit } },
   out: RunOut,
 ) {
   const D = dims.baseDepth;
@@ -481,7 +515,10 @@ function buildRun(
   b.zone = "lower";
 
   // Carcass (hollow where a cabinet is open-fronted), plinth and gola channel, around the fridge.
-  const openCuts = units.base.filter((p) => p.unit.kind === "open").map((p): [number, number] => [p.u0, p.u1]);
+  // Base / wall cabinets are keyed by id; the tall unit and corners by their zone only.
+  const isOpen = (zone: Selection["zone"], u: Unit) =>
+    out.open === selectionKey(sel(zone, zone === "base" || zone === "wall" ? u.id : undefined)) && canOpen({ zone }, u);
+  const openCuts = units.base.filter((p) => p.unit.kind === "open" || isOpen("base", p.unit)).map((p): [number, number] => [p.u0, p.u1]);
   // A freestanding cooker stands in a gap: no carcass, plinth or worktop there.
   const cookerCuts = units.base.filter((p) => isCooker(p.unit)).map((p): [number, number] => [p.u0, p.u1]);
   for (const [a, c] of pieces(s, e, [...fridgeCut, ...openCuts, ...cookerCuts])) {
@@ -491,8 +528,12 @@ function buildRun(
   for (const [a, c] of pieces(s, e, [...fridgeCut, ...cookerCuts])) b.box(m, "carcass", a, c, 0, dims.plinth, 0, D - 5);
 
   // Blind corners: no front of their own, but they can be tapped (corner fittings).
-  if (run.cornerStart) pushPick(out.picks, m, run.angle, sel("cornerStart"), s, s + D, 0, baseTop, 0, D);
-  if (run.cornerEnd) pushPick(out.picks, m, run.angle, sel("cornerEnd"), e - D, e, 0, baseTop, 0, D);
+  for (const [zone, a, c] of [["cornerStart", s, s + D], ["cornerEnd", e - D, e]] as const) {
+    if (!(zone === "cornerStart" ? run.cornerStart : run.cornerEnd)) continue;
+    const corner = units.extras?.[zone];
+    pushPick(out.picks, m, run.angle, sel(zone), a, c, 0, baseTop, 0, D, corner?.accessory);
+    if (corner && isOpen(zone, corner)) buildOpenCorner(b, m, run.angle, a, c, dims, zone === "cornerEnd", out.openParts);
+  }
 
   const list = units.base;
   const near = (i: number) => {
@@ -503,8 +544,11 @@ function buildRun(
   };
   list.forEach((p, i) => {
     const side: Side = p.index % 2 === 0 ? "end" : "start";
-    buildBaseUnit(b, m, p, dims, doorBottom, doorTop, D, side);
-    if (p.unit.kind !== "filler" || p.u1 - p.u0 >= MIN_FREE_PICK) pushPick(out.picks, m, run.angle, sel("base", p.unit.id), p.u0, p.u1, 0, baseTop, 0, D);
+    if (isOpen("base", p.unit)) buildOpenBase(b, m, run.angle, p, dims, doorBottom, doorTop, D, side, out.openParts);
+    else buildBaseUnit(b, m, p, dims, doorBottom, doorTop, D, side);
+    if (p.unit.kind !== "filler" || p.u1 - p.u0 >= MIN_FREE_PICK) {
+      pushPick(out.picks, m, run.angle, sel("base", p.unit.id), p.u0, p.u1, 0, baseTop, 0, D, p.unit.accessory);
+    }
     const k = p.unit.kind;
     if ((k === "door" || k === "door2" || k.startsWith("drawer")) && !p.unit.hob && p.u1 - p.u0 >= 30) {
       out.free.push({ run, u0: p.u0, u1: p.u1, next: near(i) });
@@ -541,8 +585,11 @@ function buildRun(
     const isHood = p.unit.kind === "appliance";
     if (isHood) flushLed();
     else led = led ? [led[0], p.u1] : [p.u0, p.u1];
-    buildWallUnit(b, m, p, dims, WD, side);
-    if (p.unit.kind !== "filler" || p.u1 - p.u0 >= MIN_FREE_PICK) pushPick(out.picks, m, run.angle, sel("wall", p.unit.id), p.u0, p.u1, wb, wt, 0, WD);
+    if (isOpen("wall", p.unit)) buildOpenWall(b, m, run.angle, p, dims, WD, side, out.openParts);
+    else buildWallUnit(b, m, p, dims, WD, side);
+    if (p.unit.kind !== "filler" || p.u1 - p.u0 >= MIN_FREE_PICK) {
+      pushPick(out.picks, m, run.angle, sel("wall", p.unit.id), p.u0, p.u1, wb, wt, 0, WD, p.unit.accessory);
+    }
     if ((p.unit.kind === "door" || p.unit.kind === "door2") && p.u1 - p.u0 >= 45) out.wallSpots.push({ run, u: (p.u0 + p.u1) / 2 });
   }
   flushLed();
@@ -558,9 +605,11 @@ function buildRun(
   if (run.tall) {
     b.zone = "lower";
     const side: Side = run.exposedEnd ? "start" : "end";
-    if (units.extras?.tall?.kind === "ovenTower") buildOvenTower(b, m, run.tall, dims, side);
+    const tall = units.extras?.tall;
+    if (tall?.kind === "ovenTower") buildOvenTower(b, m, run.tall, dims, side);
+    else if (isOpen("tall", tall ?? { id: "tall", w: 60, kind: "pantry" })) buildOpenTall(b, m, run.angle, run.tall, dims, side, tall?.accessory, out.openParts);
     else buildTall(b, m, run.tall, dims, side, dims.wallBottom);
-    pushPick(out.picks, m, run.angle, sel("tall"), run.tall[0], run.tall[1], 0, dims.tallHeight, 0, D);
+    pushPick(out.picks, m, run.angle, sel("tall"), run.tall[0], run.tall[1], 0, dims.tallHeight, 0, D, tall?.accessory);
   }
   if (run.fridge) {
     const handleSide: Side = fridgeAtEnd ? "start" : "end";
@@ -868,7 +917,7 @@ function buildIsland(
   dims: Dimensions,
   seated: boolean,
   units: Unit[],
-  picks: PickBox[],
+  out: { picks: PickBox[]; openParts: OpenPart[]; open: string | null },
 ) {
   const L = island.length;
   const Dp = ISLAND_DEPTH;
@@ -882,7 +931,8 @@ function buildIsland(
   b.zone = "island";
 
   const placed = place(units, [0, L]).filter((p) => p.unit.id !== END_ID);
-  const openCuts = placed.filter((p) => p.unit.kind === "open").map((p): [number, number] => [p.u0, p.u1]);
+  const isOpen = (u: Unit) => out.open === selectionKey({ run: "island", zone: "base", id: u.id }) && canOpen({ zone: "base" }, u);
+  const openCuts = placed.filter((p) => p.unit.kind === "open" || isOpen(p.unit)).map((p): [number, number] => [p.u0, p.u1]);
   for (const [a, c] of pieces(0, L, openCuts)) {
     b.box(m, "carcass", a, c, dims.plinth, baseTop, PANEL_T, Dp - FRONT_T);
     if (gola) b.box(m, "gola", a, c, doorTop + 0.3, baseTop - 0.3, Dp - FRONT_T, Dp - FRONT_T + 0.6);
@@ -894,8 +944,9 @@ function buildIsland(
 
   for (const p of placed) {
     const side: Side = p.index === 0 ? "end" : "start";
-    buildBaseUnit(b, m, p, dims, doorBottom, doorTop, Dp, side);
-    pushPick(picks, m, angle, { run: "island", zone: "base", id: p.unit.id }, p.u0, p.u1, 0, baseTop, PANEL_T, Dp);
+    if (isOpen(p.unit)) buildOpenBase(b, m, angle, p, dims, doorBottom, doorTop, Dp, side, out.openParts);
+    else buildBaseUnit(b, m, p, dims, doorBottom, doorTop, Dp, side);
+    pushPick(out.picks, m, angle, { run: "island", zone: "base", id: p.unit.id }, p.u0, p.u1, 0, baseTop, PANEL_T, Dp, p.unit.accessory);
   }
   const top = baseTop + dims.worktop;
   b.box(m, "worktop", -PANEL_T - 2, L + PANEL_T + 2, baseTop, top, seated ? -ISLAND_OVERHANG : -2, Dp + 2);
@@ -908,6 +959,294 @@ function buildIsland(
     b.box(m, "steel", cu - w / 2 + 6, cu + w / 2 - 6, top + 74, top + 86, Dp / 2 - 22, Dp / 2 + 22);
     b.box(m, "glass", cu - w / 2 + 4, cu + w / 2 - 4, top + 67.8, top + 68, Dp / 2 - 24, Dp / 2 + 24);
     b.box(m, "steel", cu - 13, cu + 13, top + 86, dims.ceiling, Dp / 2 - 13, Dp / 2 + 13);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Opened cabinet: moving fronts and simple contents                    */
+/* ------------------------------------------------------------------ */
+
+const DOOR_OPEN = (100 * Math.PI) / 180;
+
+/** World directions of a run's u (along) and v (out of the wall) axes. */
+function runAxes(angle: number) {
+  return {
+    u: [Math.cos(angle), 0, -Math.sin(angle)] as [number, number, number],
+    v: [Math.sin(angle), 0, Math.cos(angle)] as [number, number, number],
+  };
+}
+
+/** A second builder for the parts that move (same zone, door style and handles). */
+function mover(b: Builder) {
+  const mv = new Builder(b.dims, b.door, b.handle);
+  mv.zone = b.zone;
+  return mv;
+}
+
+function finishPart(mv: Builder, pivot: Placement, motion: OpenPart["motion"]): OpenPart {
+  const geometries = mv.merge();
+  for (const g of Object.values(geometries)) g?.translate(-pivot.x, -pivot.y, -pivot.z);
+  return { geometries, pivot: [pivot.x, pivot.y, pivot.z], motion };
+}
+
+/** Door leaves that swing open on their hinges (glass leaves keep their frame and glass). */
+function openLeaves(
+  b: Builder,
+  m: Matrix4,
+  angle: number,
+  [u0, u1]: [number, number],
+  [y0, y1]: [number, number],
+  face: number,
+  count: 1 | 2,
+  side: Side,
+  zone: "base" | "wall",
+  parts: OpenPart[],
+  glass?: { frame: MatKey; glass: MatKey },
+) {
+  const mid = (u0 + u1) / 2;
+  const leaves: { a: number; c: number; side: Side }[] =
+    count === 2 ? [{ a: u0, c: mid, side: "end" }, { a: mid, c: u1, side: "start" }] : [{ a: u0, c: u1, side }];
+  for (const leaf of leaves) {
+    const mv = mover(b);
+    const a = leaf.a + GAP;
+    const c = leaf.c - GAP;
+    if (glass) {
+      mv.glassDoor(m, a, c, y0, y1, face, glass.frame, glass.glass);
+      if (b.handle !== "gola") mv.handleAt(m, leaf.side === "end" ? c - 4 : a + 4, y0 + 14, face, "y", 16);
+    } else {
+      mv.leaf(m, a, c, y0, y1, face, leaf.side, zone);
+    }
+    // The handle sits on the free edge, so the hinge is on the other one.
+    const hinge = leaf.side === "end" ? leaf.a : leaf.c;
+    const turn = hinge === leaf.a ? -DOOR_OPEN : DOOR_OPEN;
+    parts.push(finishPart(mv, toWorld(m, hinge, 0, face, angle), { kind: "hinge", axis: [0, 1, 0], angle: turn }));
+  }
+}
+
+/** Sides, bottom and back of a drawer box (moves with its front). */
+function drawerBox(mv: Builder, m: Matrix4, u0: number, u1: number, bottom: number, top: number, D: number) {
+  const a = u0 + PANEL_T + 1;
+  const c = u1 - PANEL_T - 1;
+  const h = Math.min(top - bottom - 4, 18);
+  mv.box(m, "carcass", a, a + 1.2, bottom + 2, bottom + 2 + h, 4, D - FRONT_T);
+  mv.box(m, "carcass", c - 1.2, c, bottom + 2, bottom + 2 + h, 4, D - FRONT_T);
+  mv.box(m, "carcass", a, c, bottom + 1.2, bottom + 2, 4, D - FRONT_T);
+  mv.box(m, "carcass", a, c, bottom + 2, bottom + 2 + h, 4, 5.2);
+}
+
+function buildOpenBase(
+  b: Builder,
+  m: Matrix4,
+  angle: number,
+  p: PlacedUnit,
+  dims: Dimensions,
+  doorBottom: number,
+  doorTop: number,
+  D: number,
+  side: Side,
+  parts: OpenPart[],
+) {
+  const { unit, u0, u1 } = p;
+  const baseTop = dims.baseHeight;
+  const acc = unit.accessory;
+  const pullout = acc === "bottle" || acc === "spice" || acc === "bin";
+  const drawers = DRAWERS[unit.kind];
+  const { v } = runAxes(angle);
+  b.hollow(m, u0, u1, dims.plinth, baseTop, D - FRONT_T, pullout || drawers ? [] : [(dims.plinth + baseTop) / 2]);
+  if (unit.kind === "sink") buildSink(b, m, u0, u1, dims, unit.sink ?? DEFAULT_SINK);
+  if (unit.hob && unit.kind !== "sink") buildHob(b, m, u0, u1, dims, unit.hob, D);
+
+  if (drawers) {
+    // The drawer with the accessory opens: cutlery in the top one, plates in the bottom one.
+    const which = acc === "plateDrawer" ? drawers.length - 1 : 0;
+    const total = doorTop - doorBottom;
+    let top = doorTop;
+    drawers.forEach((f, i) => {
+      const bottom = Math.max(doorBottom, top - total * f);
+      if (i === which) {
+        const mv = mover(b);
+        mv.drawerFront(m, u0 + GAP, u1 - GAP, bottom, top, D);
+        drawerBox(mv, m, u0, u1, bottom, top, D);
+        if (acc === "cutlery") cutleryTray(mv, m, u0, u1, bottom + 2, D);
+        if (acc === "plateDrawer") plateDrawer(mv, m, u0, u1, bottom + 2, D);
+        parts.push(finishPart(mv, toWorld(m, u0, 0, 0, angle), { kind: "slide", dir: v, distance: D * 0.7 }));
+      } else {
+        b.drawerFront(m, u0 + GAP, u1 - GAP, bottom, top, D);
+      }
+      top = bottom;
+    });
+    return;
+  }
+  if (pullout) {
+    const mv = mover(b);
+    mv.front(m, u0 + GAP, u1 - GAP, doorBottom, doorTop, D);
+    if (b.handle !== "gola") mv.handleAt(m, (u0 + u1) / 2, doorTop - 13, D, "y", 16);
+    if (acc === "bottle") bottleRack(mv, m, u0, u1, dims.plinth + 2, baseTop - 4, D);
+    if (acc === "spice") spiceRack(mv, m, u0, u1, dims.plinth + 2, baseTop - 4, D);
+    if (acc === "bin") binPullout(mv, m, u0, u1, dims.plinth + 2, D);
+    parts.push(finishPart(mv, toWorld(m, u0, 0, 0, angle), { kind: "slide", dir: v, distance: D * 0.78 }));
+    return;
+  }
+  const two = unit.kind === "door2" || (unit.kind === "sink" && u1 - u0 >= 80);
+  openLeaves(b, m, angle, [u0, u1], [doorBottom, doorTop], D, two ? 2 : 1, side, "base", parts);
+}
+
+function buildOpenWall(b: Builder, m: Matrix4, angle: number, p: PlacedUnit, dims: Dimensions, WD: number, side: Side, parts: OpenPart[]) {
+  const { unit, u0, u1 } = p;
+  const wb = dims.wallBottom;
+  const wt = wb + dims.wallHeight;
+  const h = wt - wb;
+  const y0 = b.handle === "gola" ? wb - 2.5 : wb + 0.2;
+  const glass = unit.kind === "glass" ? (unit.glass ?? { type: "clear" as const, frame: "black" as const, led: false }) : null;
+  const rack = unit.accessory === "plateRack";
+  b.hollow(m, u0, u1, wb, wt, WD - FRONT_T, rack ? [wb + h * 0.62] : [wb + h / 3, wb + (2 * h) / 3]);
+  if (glass?.led) {
+    b.box(m, "cabLed", u0 + 3, u1 - 3, wt - PANEL_T - 0.6, wt - PANEL_T - 0.1, WD - 9, WD - 6);
+    b.plane(m, "cabGlow", u0 + PANEL_T, u1 - PANEL_T, wb + PANEL_T, wt - PANEL_T, 1.2, "vertical");
+  }
+  if (rack) plateRack(b, m, u0, u1, wb + PANEL_T, WD);
+  if (unit.kind === "lift") {
+    const mv = mover(b);
+    mv.flap(m, u0, u1, wb, wt, WD);
+    parts.push(finishPart(mv, toWorld(m, u0, wt, WD, angle), { kind: "hinge", axis: runAxes(angle).u, angle: -1.9 }));
+    return;
+  }
+  const two = unit.kind === "door2" || (!!glass && u1 - u0 >= 80);
+  openLeaves(b, m, angle, [u0, u1], [y0, wt - 0.2], WD, two ? 2 : 1, side, "wall", parts, glass ? { frame: FRAME_KEYS[glass.frame], glass: GLASS_KEYS[glass.type] } : undefined);
+}
+
+/** Tall pantry, lower door open: pull-out shelves slide out, or the door swings. */
+function buildOpenTall(b: Builder, m: Matrix4, angle: number, [t0, t1]: [number, number], dims: Dimensions, side: Side, accessory: AccessoryId | null | undefined, parts: OpenPart[]) {
+  const D = dims.baseDepth;
+  const H = dims.tallHeight;
+  const split = dims.wallBottom;
+  b.zone = "lower";
+  b.box(m, "carcass", t0, t1, 0, dims.plinth, 0, D - 5);
+  b.box(m, "front", t0, t0 + PANEL_T, 0, H, 0, D);
+  b.box(m, "front", t1 - PANEL_T, t1, 0, H, 0, D);
+  b.box(m, "front", t0 + PANEL_T, t1 - PANEL_T, H - PANEL_T, H, 0, D - FRONT_T);
+  const u0 = t0 + PANEL_T;
+  const u1 = t1 - PANEL_T;
+  b.box(m, "carcass", u0, u1, dims.plinth, dims.plinth + PANEL_T, 0, D - FRONT_T);
+  b.box(m, "carcass", u0, u1, dims.plinth, split, 0, 1);
+  b.box(m, "carcass", u0, u1, split, H - PANEL_T, 0, D - FRONT_T);
+  b.front(m, u0 + GAP, u1 - GAP, split + 0.2, H - PANEL_T - 0.2, D);
+  const hu = side === "end" ? u1 - 4 : u0 + 4;
+  if (b.handle !== "gola") b.handleAt(m, hu, split + 0.2 + 6 + 10, D, "y", 20);
+  if (accessory === "pantryPullout") {
+    const mv = mover(b);
+    mv.front(m, u0 + GAP, u1 - GAP, dims.plinth + 0.5, split - 0.2, D);
+    if (b.handle !== "gola") mv.handleAt(m, hu, split - 0.2 - 6 - 15, D, "y", 30);
+    pantryShelves(mv, m, u0, u1, dims.plinth + 4, split - 6, D);
+    parts.push(finishPart(mv, toWorld(m, u0, 0, 0, angle), { kind: "slide", dir: runAxes(angle).v, distance: D * 0.8 }));
+    return;
+  }
+  for (const y of [40, 75, 110]) b.box(m, "carcass", u0, u1, y, y + PANEL_T, 1, D - FRONT_T - 1);
+  const mv = mover(b);
+  mv.front(m, u0 + GAP, u1 - GAP, dims.plinth + 0.5, split - 0.2, D);
+  if (b.handle !== "gola") mv.handleAt(m, hu, split - 0.2 - 6 - 15, D, "y", 30);
+  const hinge = side === "end" ? u0 : u1;
+  parts.push(finishPart(mv, toWorld(m, hinge, 0, D, angle), { kind: "hinge", axis: [0, 1, 0], angle: hinge === u0 ? -DOOR_OPEN : DOOR_OPEN }));
+}
+
+/**
+ * Magic corner: two wire trays come out of the blind corner diagonally,
+ * into the room (towards the free side of the corner).
+ */
+function buildOpenCorner(b: Builder, m: Matrix4, angle: number, u0: number, u1: number, dims: Dimensions, atEnd: boolean, parts: OpenPart[]) {
+  const mv = mover(b);
+  const D = dims.baseDepth;
+  for (const y of [dims.plinth + 12, dims.plinth + 44]) {
+    mv.box(m, "steel", u0 + 4, u1 - 4, y, y + 0.8, 8, D - 6);
+    mv.box(m, "steel", u0 + 4, u1 - 4, y, y + 7, D - 6.6, D - 6);
+    mv.box(m, "steel", u0 + 4, u0 + 4.6, y, y + 7, 8, D - 6);
+    mv.box(m, "steel", u1 - 4.6, u1 - 4, y, y + 7, 8, D - 6);
+  }
+  const { u, v } = runAxes(angle);
+  const s = atEnd ? -1 : 1;
+  const dir: [number, number, number] = [(s * u[0] + v[0]) / Math.SQRT2, 0, (s * u[2] + v[2]) / Math.SQRT2];
+  parts.push(finishPart(mv, toWorld(m, u0, 0, 0, angle), { kind: "slide", dir, distance: 75 }));
+}
+
+/* Accessory contents: plain boxes and cylinders, a handful of each. */
+
+function bottleRack(bb: Builder, m: Matrix4, u0: number, u1: number, y0: number, y1: number, D: number) {
+  const cu = (u0 + u1) / 2;
+  const levels = [y0 + 2, y0 + (y1 - y0) * 0.52];
+  for (const y of levels) {
+    bb.box(m, "steel", u0 + 3, u1 - 3, y, y + 0.6, 6, D - 4);
+    const rows = Math.max(2, Math.floor((D - 12) / 9));
+    for (let r = 0; r < rows; r++) {
+      const v = 9 + r * 9;
+      bb.cyl(m, "glassSmoked", "y", [cu, y + 12.6, v], Math.min(3.4, (u1 - u0) / 2 - 3), 24, 14);
+      bb.cyl(m, "glassSmoked", "y", [cu, y + 28, v], 1.1, 7, 10);
+    }
+  }
+  bb.box(m, "steel", u0 + 3, u0 + 3.6, y0, y1 - 6, D - 6, D - 4);
+  bb.box(m, "steel", u1 - 3.6, u1 - 3, y0, y1 - 6, D - 6, D - 4);
+}
+
+function spiceRack(bb: Builder, m: Matrix4, u0: number, u1: number, y0: number, y1: number, D: number) {
+  const cols = u1 - u0 >= 20 ? 2 : 1;
+  const step = (y1 - y0) / 3;
+  for (let k = 0; k < 3; k++) {
+    const y = y0 + k * step;
+    bb.box(m, "steel", u0 + 3, u1 - 3, y, y + 0.6, 6, D - 4);
+    for (let c = 0; c < cols; c++) {
+      const u = cols === 1 ? (u0 + u1) / 2 : u0 + (u1 - u0) * (c === 0 ? 0.3 : 0.7);
+      for (let r = 0; r < 5; r++) {
+        const v = 9 + r * 8.5;
+        bb.cyl(m, "glassClear", "y", [u, y + 4.8, v], 2.4, 8.4, 12);
+        bb.cyl(m, "gola", "y", [u, y + 9.6, v], 2.5, 1.4, 12);
+      }
+    }
+  }
+}
+
+function binPullout(bb: Builder, m: Matrix4, u0: number, u1: number, y0: number, D: number) {
+  const a = u0 + 4;
+  const c = u1 - 4;
+  bb.box(m, "steel", a, c, y0, y0 + 1, 5, D - 4);
+  for (const [v0, v1] of [[6, D / 2 - 1], [D / 2 + 1, D - 5]] as const) {
+    bb.box(m, "gola", a + 1, c - 1, y0 + 1, y0 + 36, v0, v1);
+    bb.box(m, "steel", a + 1, c - 1, y0 + 36, y0 + 37, v0, v1);
+  }
+}
+
+function cutleryTray(bb: Builder, m: Matrix4, u0: number, u1: number, y: number, D: number) {
+  const a = u0 + PANEL_T + 2.5;
+  const c = u1 - PANEL_T - 2.5;
+  bb.box(m, "frameBronze", a, c, y, y + 0.6, 6, D - 4);
+  const n = Math.max(2, Math.floor((c - a) / 9));
+  for (let k = 1; k < n; k++) bb.box(m, "steel", a + ((c - a) * k) / n - 0.3, a + ((c - a) * k) / n + 0.3, y, y + 5, 6, D - 4);
+  bb.box(m, "steel", a, c, y, y + 5, 6, 6.6);
+}
+
+function plateDrawer(bb: Builder, m: Matrix4, u0: number, u1: number, y: number, D: number) {
+  const stacks = u1 - u0 >= 80 ? 3 : 2;
+  for (let k = 0; k < stacks; k++) {
+    const u = u0 + ((u1 - u0) * (k + 0.5)) / stacks;
+    for (let i = 0; i < 6; i++) bb.cyl(m, "ceiling", "y", [u, y + 1 + i * 1.6, D / 2], 11, 1.2, 24);
+    for (const [du, dv] of [[-13, 0], [13, 0], [0, -13], [0, 13]] as const) bb.cyl(m, "steel", "y", [u + du, y + 6, D / 2 + dv], 0.8, 12, 8);
+  }
+}
+
+function plateRack(bb: Builder, m: Matrix4, u0: number, u1: number, y: number, WD: number) {
+  bb.box(m, "steel", u0 + 3, u1 - 3, y + 1, y + 1.6, 4, WD - 5);
+  for (let u = u0 + 6; u < u1 - 5; u += 3.2) bb.cyl(m, "ceiling", "u", [u, y + 13, WD / 2 - 1], 11.5, 0.8, 24);
+}
+
+function pantryShelves(bb: Builder, m: Matrix4, u0: number, u1: number, y0: number, y1: number, D: number) {
+  const n = 4;
+  const colours: MatKey[] = ["ceiling", "frameBronze", "gola", "ceiling"];
+  for (let k = 0; k < n; k++) {
+    const y = y0 + ((y1 - y0) * k) / n;
+    bb.box(m, "steel", u0 + 2, u1 - 2, y, y + 0.8, 5, D - 4);
+    bb.box(m, "steel", u0 + 2, u1 - 2, y, y + 6, D - 4.6, D - 4);
+    for (let j = 0; j < 3; j++) {
+      const v0 = 8 + j * 15;
+      bb.box(m, colours[(k + j) % colours.length], u0 + 6, u1 - 6, y + 0.8, y + 0.8 + 10 + ((k + j) % 3) * 4, v0, v0 + 11);
+    }
   }
 }
 
@@ -1085,18 +1424,19 @@ class Builder {
             { a: u0 + w / 2, b: u1, side: "start" },
           ]
         : [{ a: u0, b: u1, side }];
-    for (const leaf of leaves) {
-      const a = leaf.a + GAP;
-      const c = leaf.b - GAP;
-      this.front(m, a, c, y0, y1, face);
-      if (this.handle === "gola") continue;
-      const hu = leaf.side === "end" ? c - 4 : a + 4;
-      if (this.handle === "knob") {
-        this.knobAt(m, hu, zone === "base" ? y1 - 6 : y0 + 6, face);
-      } else {
-        const len = 16;
-        this.handleAt(m, hu, zone === "base" ? y1 - 5 - len / 2 : y0 + 5 + len / 2, face, "y", len);
-      }
+    for (const leaf of leaves) this.leaf(m, leaf.a + GAP, leaf.b - GAP, y0, y1, face, leaf.side, zone);
+  }
+
+  /** One door leaf [a, c] with its handle on the `side` edge. */
+  leaf(m: Matrix4, a: number, c: number, y0: number, y1: number, face: number, side: Side, zone: "base" | "wall") {
+    this.front(m, a, c, y0, y1, face);
+    if (this.handle === "gola") return;
+    const hu = side === "end" ? c - 4 : a + 4;
+    if (this.handle === "knob") {
+      this.knobAt(m, hu, zone === "base" ? y1 - 6 : y0 + 6, face);
+    } else {
+      const len = 16;
+      this.handleAt(m, hu, zone === "base" ? y1 - 5 - len / 2 : y0 + 5 + len / 2, face, "y", len);
     }
   }
 
@@ -1109,14 +1449,18 @@ class Builder {
     for (const p of parts) {
       const h = total * p;
       const bottom = Math.max(y0, top - h);
-      this.front(m, a, c, bottom + GAP, top - GAP, face);
-      if (this.handle !== "gola") {
-        const yc = top - GAP - Math.min(5, (top - bottom) / 2);
-        if (this.handle === "knob") this.knobAt(m, (a + c) / 2, yc, face);
-        else this.handleAt(m, (a + c) / 2, yc, face, "u", Math.min(32, Math.max(12, (c - a) * 0.45)));
-      }
+      this.drawerFront(m, a, c, bottom, top, face);
       top = bottom;
     }
+  }
+
+  /** One drawer front between `bottom` and `top`, with its handle. */
+  drawerFront(m: Matrix4, a: number, c: number, bottom: number, top: number, face: number) {
+    this.front(m, a, c, bottom + GAP, top - GAP, face);
+    if (this.handle === "gola") return;
+    const yc = top - GAP - Math.min(5, (top - bottom) / 2);
+    if (this.handle === "knob") this.knobAt(m, (a + c) / 2, yc, face);
+    else this.handleAt(m, (a + c) / 2, yc, face, "u", Math.min(32, Math.max(12, (c - a) * 0.45)));
   }
 
   /** Lift-up front (above the hood or the fridge), handle along the bottom edge. */

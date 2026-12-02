@@ -85,6 +85,8 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
   const [sendVisit, setSendVisit] = useState(false);
   // Cabinet planner: selected cabinet ("run|zone|id"), error message, undo history.
   const [selected, setSelected] = useState<string | null>(null);
+  /** Selected cabinet shown open in 3D (doors / drawers out). */
+  const [openSel, setOpenSel] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<string | null>(null);
   const history = useRef<KitchenState[]>([]);
   const [historySize, setHistorySize] = useState(0);
@@ -185,6 +187,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
     setHistorySize(history.current.length);
   };
   const pick = useCallback((key: string) => {
+    setOpenSel(null);
     setSelected(key);
     setPanelError(null);
     setExpanded(true);
@@ -230,10 +233,12 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
     const keys = selectableKeys(stateRef.current, dims);
     if (!keys.length) return;
     const i = selected ? keys.indexOf(selected) : -1;
+    setOpenSel(null);
     setSelected(keys[(i + d + keys.length) % keys.length]);
     setPanelError(null);
   };
   const closePanel = () => {
+    setOpenSel(null);
     setSelected(null);
     setPanelError(null);
   };
@@ -344,6 +349,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
                 state={deferred.state}
                 fitToken={deferred.fitToken}
                 selectedKey={planner ? selected : null}
+                openKey={planner && openSel === selected ? openSel : null}
                 onPick={planner ? pick : undefined}
                 accent={accent}
                 config={config}
@@ -372,7 +378,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
           )}
 
           {/* Presets (only without brand kitchens) at the start, view buttons stacked at the end. */}
-          <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
+          <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
             <div className="pointer-events-auto flex flex-wrap gap-2">
               {kitchens.length === 0 &&
                 config.presets.map((p) => (
@@ -420,7 +426,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
           </div>
 
           {ready && (
-            <p className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center px-14" aria-hidden="true">
+            <p className="pointer-events-none absolute inset-x-0 bottom-2 z-10 flex justify-center px-14" aria-hidden="true">
               <span className="rounded-full bg-white/85 px-3 py-0.5 text-center text-xs text-muted">
                 <span className="pointer-fine:hidden">{planner ? text.planner.tapHint : text.dragHint}</span>
                 <span className="hidden pointer-fine:inline">{planner ? text.planner.tapHintMouse : text.dragHintMouse}</span>
@@ -428,7 +434,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
             </p>
           )}
 
-          <div aria-live="polite" className="pointer-events-none absolute inset-x-3 bottom-9 flex justify-center">
+          <div aria-live="polite" className="pointer-events-none absolute inset-x-3 bottom-9 z-10 flex justify-center">
             {toast && <p className="rounded-md bg-ink px-4 py-2.5 text-center text-sm text-page shadow-lg">{toast}</p>}
           </div>
         </div>
@@ -484,6 +490,8 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
               onDone={closePanel}
               onPrev={() => stepSelection(-1)}
               onNext={() => stepSelection(1)}
+              isOpen={openSel === selected}
+              onToggleOpen={() => setOpenSel((o) => (o === selected ? null : selected))}
             />
           </div>
         )}

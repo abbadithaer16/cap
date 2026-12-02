@@ -304,6 +304,9 @@ export interface ConfiguratorText {
     hob: string;
     hood: string;
     none: string;
+    accessory: string;
+    open: string;
+    close: string;
   };
   /** "Start from one of our kitchens" strip above the 3D view. */
   startTitle: string;

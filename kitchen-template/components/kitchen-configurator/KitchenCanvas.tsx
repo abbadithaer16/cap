@@ -14,7 +14,9 @@
  * light down and the LEDs, pendants and spots up. The light count never
  * changes, so toggling options never recompiles shaders.
  */
-import { ContactShadows, Edges, Environment, Lightformer, OrbitControls } from "@react-three/drei";
+import { ContactShadows, Edges, Environment, Html, Lightformer, OrbitControls } from "@react-three/drei";
+import { Disc, FlaskConical, Layers, RefreshCw, Trash2, Utensils, Wine } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
@@ -64,9 +66,9 @@ import {
   wallMaterial,
 } from "./materials";
 import { buildKitchen } from "./plan";
-import type { KitchenAnchors, KitchenPlan, MatKey, PickBox, Placement } from "./plan";
+import type { KitchenAnchors, KitchenPlan, MatKey, OpenPart, PickBox, Placement } from "./plan";
 import { floorTexture, rampTexture, woodTexture } from "./textures";
-import type { KitchenConfiguratorConfig, KitchenState, LayoutId } from "./types";
+import type { AccessoryId, KitchenConfiguratorConfig, KitchenState, LayoutId } from "./types";
 
 export interface KitchenCanvasHandle {
   /** Renders the current view at up to 2x and returns it on a 2D canvas. */
@@ -93,6 +95,8 @@ export interface KitchenCanvasProps {
   onPick?: (key: string) => void;
   /** Colour of the selection frame. */
   accent?: string;
+  /** Planner: key of the cabinet to show open (animated); null closes it. */
+  openKey?: string | null;
   onReady?: () => void;
   /** Called once if the first two seconds run below 30 fps. */
   onWeak?: () => void;
@@ -162,6 +166,7 @@ function Scene({
   selectedKey,
   onPick,
   accent = "#F5821F",
+  openKey = null,
   onReady,
   onWeak,
   handleRef,
@@ -173,17 +178,39 @@ function Scene({
   const [w0, w1, w2] = state.walls;
 
   // Geometry depends only on what changes the build; colours never rebuild it.
+  // The opened cabinet stays built open until its closing animation has finished.
+  const [shownOpen, setShownOpen] = useState<string | null>(null);
+  const openT = useRef(0);
+  useEffect(() => {
+    if (openKey && openKey !== shownOpen) {
+      openT.current = 0;
+      setShownOpen(openKey);
+    }
+    invalidate();
+  }, [openKey, shownOpen, invalidate]);
+  useFrame((_, delta) => {
+    if (!shownOpen) return;
+    const target = openKey === shownOpen ? 1 : 0;
+    if (openT.current === target) {
+      if (target === 0) setShownOpen(null);
+      return;
+    }
+    const step = reducedMotion ? 1 : Math.min(delta, 0.05) / 0.7;
+    openT.current = target > openT.current ? Math.min(1, openT.current + step) : Math.max(0, openT.current - step);
+    invalidate();
+  });
+
   const plan = useMemo(
-    () => buildKitchen({ ...state, walls: [w0, w1, w2] }, dims, { simple }),
+    () => buildKitchen({ ...state, walls: [w0, w1, w2] }, dims, { simple, open: shownOpen }),
     [
       state.layout, w0, w1, w2, state.island, state.door, state.handle, state.fridge, state.fridgePosition,
       state.led === "none", state.spots, state.pendant === "none", state.seating, state.table, state.plants, state.props,
-      state.cabinets, dims, simple,
+      state.cabinets, dims, simple, shownOpen,
     ],
   );
   useEffect(() => {
     invalidate();
-    return () => disposeLater(Object.values(plan.geometries));
+    return () => disposeLater([...Object.values(plan.geometries), ...plan.openParts.flatMap((p) => Object.values(p.geometries))]);
   }, [plan, invalidate]);
 
   /* Materials, in small groups so a change only replaces what it affects. */
@@ -395,7 +422,9 @@ function Scene({
         <Seating anchors={a} style={state.seating} />
         <Plants anchors={a} simple={simple} />
         <Props anchors={a} />
+        {plan.openParts.length > 0 && <OpenParts parts={plan.openParts} materials={materials} t={openT} />}
         {onPick && !preview && <PickTargets picks={plan.picks} onPick={onPick} />}
+        {onPick && !preview && <AccessoryBadges picks={plan.picks} color={accent} />}
         {selectedKey && <SelectionFrame pick={plan.picks.find((p) => p.key === selectedKey)} color={accent} />}
       </group>
 
@@ -914,6 +943,76 @@ function PickTargets({ picks, onPick }: { picks: PickBox[]; onPick: (key: string
         if (p) onPick(p.key);
       }}
     />
+  );
+}
+
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+const AXIS = new Vector3();
+
+/** Moving fronts of the opened cabinet: doors swing on their hinges, drawers and pull-outs slide. */
+function OpenParts({ parts, materials, t }: { parts: OpenPart[]; materials: Record<MatKey, Material>; t: RefObject<number> }) {
+  const groups = useRef<(import("three").Group | null)[]>([]);
+  useFrame(() => {
+    const k = easeInOut(t.current ?? 0);
+    parts.forEach((p, i) => {
+      const g = groups.current[i];
+      if (!g) return;
+      if (p.motion.kind === "hinge") {
+        g.quaternion.setFromAxisAngle(AXIS.set(...p.motion.axis), p.motion.angle * k);
+      } else {
+        const [dx, dy, dz] = p.motion.dir;
+        const d = p.motion.distance * k;
+        g.position.set(p.pivot[0] + dx * d, p.pivot[1] + dy * d, p.pivot[2] + dz * d);
+      }
+    });
+  });
+  return (
+    <>
+      {parts.map((p, i) => (
+        <group key={i} ref={(g) => void (groups.current[i] = g)} position={p.pivot}>
+          {(Object.entries(p.geometries) as [MatKey, import("three").BufferGeometry][]).map(([key, g]) => (
+            <mesh key={key} geometry={g} material={materials[key]} castShadow={!NO_SHADOW.has(key)} receiveShadow />
+          ))}
+        </group>
+      ))}
+    </>
+  );
+}
+
+const ACCESSORY_ICONS: Record<AccessoryId, LucideIcon> = {
+  pantryPullout: Layers,
+  bottle: Wine,
+  magicCorner: RefreshCw,
+  spice: FlaskConical,
+  plateRack: Disc,
+  plateDrawer: Disc,
+  cutlery: Utensils,
+  bin: Trash2,
+};
+
+/** Small icon on every cabinet that has an accessory (top of its front). */
+function AccessoryBadges({ picks, color }: { picks: PickBox[]; color: string }) {
+  return (
+    <>
+      {picks
+        .filter((p) => p.accessory)
+        .map((p) => {
+          const Icon = ACCESSORY_ICONS[p.accessory!];
+          const [, h, d] = p.size;
+          const at = new Vector3(0, h / 2 - 8, d / 2 + 2).applyAxisAngle(UP, p.rotY).add(new Vector3(...p.center));
+          return (
+            <Html key={p.key} position={at} center zIndexRange={[4, 0]} style={{ pointerEvents: "none" }}>
+              <span
+                aria-hidden="true"
+                style={{ background: color }}
+                className="grid size-6 place-items-center rounded-full text-white shadow-[0_1px_4px_rgb(0_0_0/0.35)] ring-2 ring-white"
+              >
+                <Icon className="size-3.5" strokeWidth={2.2} />
+              </span>
+            </Html>
+          );
+        })}
+    </>
   );
 }
 
