@@ -115,10 +115,21 @@ export function CabinetPanel(props: CabinetPanelProps) {
     body = (
       <section className="space-y-2.5">
         <SectionTitle>{t.type}</SectionTitle>
-        <Chips name={`${idPrefix}-tall`} options={planner.tall} value={unit.kind as "pantry"} onChange={(v) => onEdit((u) => ({ ...u, kind: v, accessory: null }))} />
-        <div className="pt-3">
-          <AccessoryOptions {...props} />
-        </div>
+        <Chips
+          name={`${idPrefix}-tall`}
+          options={planner.tall}
+          value={unit.kind as "pantry"}
+          onChange={(v) => onEdit((u) => ({ ...u, kind: v, accessory: null, ...(v === "glass" ? { glass: u.glass ?? DEFAULT_TALL_GLASS } : {}) }))}
+        />
+        {unit.kind === "glass" ? (
+          <div className="pt-3">
+            <GlassOptions {...props} />
+          </div>
+        ) : (
+          <div className="pt-3">
+            <AccessoryOptions {...props} />
+          </div>
+        )}
       </section>
     );
   } else {
@@ -218,6 +229,7 @@ export function CabinetPanel(props: CabinetPanelProps) {
 }
 
 const DEFAULT_GLASS: GlassSpec = { type: "clear", frame: "black", led: true };
+const DEFAULT_TALL_GLASS: GlassSpec = { type: "smoked", frame: "black", led: true };
 
 /** Glass door: glass type, frame colour, LED inside. */
 function GlassOptions({ info, planner, text, idPrefix, onEdit }: CabinetPanelProps) {

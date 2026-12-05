@@ -108,6 +108,8 @@ export function sanitizeState(raw: unknown, config: KitchenConfiguratorConfig): 
       props: bool(r.props, d.props),
       wallPaint: pick(r.wallPaint, ids(config.wallPaints), d.wallPaint),
       floor: pick(r.floor, ids(config.floors), d.floor),
+      ...(config.islandTops ? { islandTop: pick(r.islandTop, ids(config.islandTops), d.islandTop ?? "standard") as KitchenState["islandTop"] } : {}),
+      ...(config.shelfColors ? { shelf: pick(r.shelf, ids(config.shelfColors), undefined as string | undefined) } : {}),
       cabinets: sanitizeCabinets(r.cabinets),
     },
     config,

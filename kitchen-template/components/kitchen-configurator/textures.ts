@@ -437,6 +437,63 @@ export function flutedTexture(): Texture {
   });
 }
 
+/**
+ * Decorative glass, as an alpha map for one whole pane (0..1 UVs): clear
+ * glass with a frosted ornament of stacked medallions and scrolls down the
+ * middle, and a frosted border line.
+ */
+export function decorGlassAlpha(): Texture {
+  return cached("decor-glass", () => {
+    const W = 160;
+    const H = 400;
+    const { c, ctx } = canvas(W, H);
+    ctx.fillStyle = "#2e2e2e";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "#e6e6e6";
+    ctx.fillStyle = "#e6e6e6";
+    ctx.lineCap = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(9, 9, W - 18, H - 18);
+    const cx = W / 2;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx, 28);
+    ctx.lineTo(cx, H - 28);
+    ctx.stroke();
+    for (const cy of [92, 200, 308]) {
+      // Medallion: an oval, a diamond inside, scrolls either side.
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 30, 44, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 26);
+      ctx.lineTo(cx + 15, cy);
+      ctx.lineTo(cx, cy + 26);
+      ctx.lineTo(cx - 15, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 5;
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + sx * 22, cy + sy * 34);
+          ctx.bezierCurveTo(cx + sx * 64, cy + sy * 40, cx + sx * 66, cy + sy * 6, cx + sx * 46, cy + sy * 4);
+          ctx.bezierCurveTo(cx + sx * 34, cy + sy * 2, cx + sx * 34, cy + sy * 18, cx + sx * 44, cy + sy * 18);
+          ctx.stroke();
+        }
+      }
+    }
+    const t = new CanvasTexture(c);
+    t.colorSpace = NoColorSpace;
+    t.wrapS = ClampToEdgeWrapping;
+    t.wrapT = ClampToEdgeWrapping;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+    return t;
+  });
+}
+
 /** Black granite sink: near-black with a fine light speckle. */
 export function graniteSinkTexture(): Texture {
   return cached("granite-sink", () => {

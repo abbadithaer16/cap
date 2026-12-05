@@ -70,6 +70,22 @@ export const ar: Dictionary = {
 
   services: { title: "خدماتنا" },
 
+  kitchens: {
+    title: "ابدأ من واحد من مطابخنا",
+    hint: "اضغط على أي مطبخ عشان يفتح بأداة التصميم تحت.",
+    open: "افتحه بأداة التصميم",
+  },
+
+  showrooms: {
+    title: "معارضنا",
+    hours: "أوقات الدوام",
+    email: "الإيميل",
+    whatsapp: "واتساب",
+    map: "افتح بالخريطة",
+  },
+
+  mainSite: "الموقع الرئيسي",
+
   contact: {
     title: "زورونا",
     address: "العنوان",
@@ -98,6 +114,9 @@ export const ar: Dictionary = {
     island: "جزيرة في النص",
     islandHint: "جزيرة قدّام المطبخ",
     islandNoSpace: "المساحة ما تكفي لجزيرة بهالمقاسات.",
+    islandTop: "سطح الجزيرة",
+    shelfColor: "الرفوف المفتوحة",
+    shelfSame: "نفس الخزائن",
     colorTargets: { all: "الكل", upper: "العلوية", lower: "السفلية", island: "الجزيرة" },
     colorTargetsFull: { upper: "الخزائن العلوية", lower: "الخزائن السفلية", island: "الجزيرة" },
     colorTargetsLegend: "لون الخزائن",
@@ -162,6 +181,7 @@ export const ar: Dictionary = {
       upper: "علوي",
       lower: "سفلي",
       islandColor: "جزيرة",
+      shelves: "الرفوف المفتوحة",
       worktop: "السطح",
       backsplash: "الجدار",
       handles: "المقابض",
@@ -261,6 +281,7 @@ export const ar: Dictionary = {
         microwave: "مايكرويف",
         pantry: "مؤونة",
         tower: "فرن ومايكرويف",
+        tallGlass: "خزانة زجاج طويلة",
         fridge: "الثلاجة",
         glassTitle: "الخزائن الزجاج",
         appliances: "الأجهزة",

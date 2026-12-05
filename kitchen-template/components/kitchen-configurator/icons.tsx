@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import type { DoorStyleId, HandleTypeId, LayoutId, WorktopKind } from "./types";
+import type { BacksplashKind, DoorStyleId, HandleTypeId, LayoutId, WorktopKind } from "./types";
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinejoin: "round" as const };
 
@@ -21,6 +21,13 @@ export function DoorIcon({ id }: { id: DoorStyleId }) {
     <svg viewBox="0 0 40 48" width="34" height="42" aria-hidden="true">
       <rect x="6" y="3" width="28" height="42" rx="1" {...stroke} />
       {id === "shaker" && <rect x="11.5" y="8.5" width="17" height="31" rx="0.5" {...stroke} />}
+      {id === "classic" && <path d="M11.5 39.5V13.5Q20 7 28.5 13.5V39.5Z" {...stroke} />}
+      {id === "frame" && (
+        <>
+          <rect x="8.5" y="5.5" width="23" height="37" rx="0.5" {...stroke} />
+          <path d="M12 30 L22 10 M17 34 L27 14" {...stroke} strokeOpacity={0.5} />
+        </>
+      )}
       <rect x="28.5" y="10" width="2" height="9" rx="1" fill="currentColor" />
     </svg>
   );
@@ -33,6 +40,9 @@ export function HandleIcon({ id }: { id: HandleTypeId }) {
       {id === "bar" && <rect x="26" y="9" width="3" height="16" rx="1.5" fill="currentColor" />}
       {id === "knob" && <circle cx="27.5" cy="12" r="2.6" fill="currentColor" />}
       {id === "gola" && <path d="M4 4.5h32M8 8h24" {...stroke} />}
+      {id === "slim" && <rect x="27" y="6" width="1.6" height="24" rx="0.8" fill="currentColor" />}
+      {id === "curved" && <path d="M27 8 Q31 15.5 27 23" {...stroke} strokeWidth={2.2} strokeLinecap="round" />}
+      {id === "push" && <path d="M24 16h7M28 13l3 3-3 3" {...stroke} strokeOpacity={0.7} />}
     </svg>
   );
 }
@@ -90,9 +100,10 @@ export function WorktopSwatch({ kind, color, accents = [] }: { kind: WorktopKind
   );
 }
 
-/** Backsplash options: the worktop itself, white subway tiles, or painted glass. */
-export function BacksplashSwatch({ kind, worktop, glass }: { kind: "same" | "subway" | "glass"; worktop: ReactNode; glass: string }) {
+/** Backsplash options: the worktop itself, white subway tiles, painted glass, or a panel of its own (`panel`). */
+export function BacksplashSwatch({ kind, worktop, glass, panel }: { kind: BacksplashKind; worktop: ReactNode; glass: string; panel?: ReactNode }) {
   if (kind === "same") return <>{worktop}</>;
+  if (kind === "panel") return <>{panel ?? worktop}</>;
   if (kind === "subway") {
     return (
       <svg viewBox="0 0 64 40" width="64" height="40" aria-hidden="true" className="rounded-sm">

@@ -2,6 +2,7 @@ import { ImagePlus } from "lucide-react";
 
 import brand from "@/brand.config";
 import { Gallery } from "@/components/Gallery";
+import { startHref } from "@/components/pages/configurator";
 import { container } from "@/components/ui";
 import { dictionary } from "@/i18n";
 import { folderPictures } from "@/lib/assets";
@@ -18,7 +19,8 @@ export function Projects({ lang }: { lang: Lang }) {
   const d = dictionary(lang).projects;
   const photos = folderPictures(brand.gallery).map((p, i) => {
     const kitchen = brand.kitchens?.find((k) => k.photo === p.original);
-    const title = kitchen?.title[lang];
+    const caption = brand.galleryCaptions?.[p.original.split("/").pop() ?? ""];
+    const title = caption ? caption[lang] : kitchen?.title[lang];
     return {
       src: p.src,
       srcSet: p.srcSet,
@@ -27,7 +29,7 @@ export function Projects({ lang }: { lang: Lang }) {
       height: p.height,
       alt: title ? `${brand.name[lang]}: ${title}` : fill(d.photoAlt, { brand: brand.name[lang], n: i + 1 }),
       title,
-      startHref: kitchen ? `${localePath(lang, "/design/")}#start=${kitchen.id}` : undefined,
+      startHref: kitchen ? startHref(localePath(lang, "/design/"), kitchen.id) : undefined,
     };
   });
 

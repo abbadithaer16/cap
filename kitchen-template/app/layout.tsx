@@ -55,8 +55,8 @@ const cormorant = localFont({
 export const metadata: Metadata = {
   ...(brand.siteUrl ? { metadataBase: new URL(brand.siteUrl) } : {}),
   applicationName: brand.name[DEFAULT_LANG],
-  // Demo: <meta name="robots" content="noindex, nofollow"> on every page.
-  robots: brand.demo ? { index: false, follow: false } : undefined,
+  // Demo: <meta name="robots" content="noindex, nofollow"> on every page (or just "noindex", see demoRobots).
+  robots: brand.demo ? (brand.demoRobots === "noindex" ? { index: false } : { index: false, follow: false }) : undefined,
   icons: brand.icon
     ? { icon: [{ url: brand.icon, type: "image/png", sizes: "512x512" }], apple: [{ url: brand.icon, sizes: "512x512" }] }
     : undefined,

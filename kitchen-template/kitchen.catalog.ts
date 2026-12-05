@@ -4,16 +4,9 @@
  * returns the catalogue in one language for the configurator.
  */
 import type { KitchenConfiguratorConfig } from "@/components/kitchen-configurator/types";
-import type { Lang, Localized } from "@/lib/brand-types";
+import type { Bilingual, BrandCatalog, Lang, Localized } from "@/lib/brand-types";
 import { plannerFor } from "@/catalog";
 import { dictionary } from "@/i18n";
-
-/** The configurator config with every `label` / `hint` in both languages. */
-type Bilingual<T> = T extends readonly (infer U)[]
-  ? Bilingual<U>[]
-  : T extends object
-    ? { [K in keyof T]: K extends "label" | "hint" ? Localized : Bilingual<T[K]> }
-    : T;
 
 type Catalog = Bilingual<Omit<KitchenConfiguratorConfig, "text" | "dimensions" | "planner">>;
 
@@ -358,14 +351,32 @@ function pickLang<T>(value: Bilingual<T>, lang: Lang): T {
   return value as T;
 }
 
-/**
- * The configurator config for one language: this catalogue, the interface
- * text and the cabinet planner (catalog.ts) minus the options the brand hides.
- */
-export function catalogFor(lang: Lang, plannerHide: readonly string[] = []): KitchenConfiguratorConfig {
+/** This catalogue with a brand's own lists (brand.catalog) in place of the shared ones. */
+function withBrand(over: BrandCatalog | undefined): Catalog {
+  if (!over) return catalog;
+  const { defaultState, previewState, ...lists } = over;
+  const defined = Object.fromEntries(Object.entries(lists).filter(([, v]) => v !== undefined));
   return {
-    ...pickLang<Omit<KitchenConfiguratorConfig, "text" | "dimensions" | "planner">>(catalog, lang),
+    ...catalog,
+    ...defined,
+    defaultState: { ...catalog.defaultState, ...defaultState },
+    previewState: { ...catalog.previewState, ...previewState },
+  } as Catalog;
+}
+
+/**
+ * The configurator config for one language: this catalogue (with the
+ * brand's own lists, if any), the interface text and the cabinet planner
+ * (catalog.ts) minus the options the brand hides, plus the opt-in ones it shows.
+ */
+export function catalogFor(
+  lang: Lang,
+  plannerHide: readonly string[] = [],
+  brand: { show?: readonly string[]; catalog?: BrandCatalog } = {},
+): KitchenConfiguratorConfig {
+  return {
+    ...pickLang<Omit<KitchenConfiguratorConfig, "text" | "dimensions" | "planner">>(withBrand(brand.catalog), lang),
     text: dictionary(lang).configurator,
-    planner: plannerFor(lang, plannerHide),
+    planner: plannerFor(lang, plannerHide, brand.show),
   };
 }

@@ -5,7 +5,9 @@ Gulf dialect), with a 3D kitchen designer that sends the visitor's design on
 WhatsApp. Next.js App Router, TypeScript, Tailwind CSS 4, static export to
 `out/`.
 
-Current brand: **Alman Kitchens** (Muscat).
+Default brand: **Alman Kitchens** (Muscat), in `brand.config.ts`.
+Other brands live in `brands/<id>/brand.config.ts` (now: **Al Wawan
+Aluminium & Metal Kitchens**, Kuwait, in `brands/alwawan/`).
 
 ## Commands
 
@@ -14,6 +16,10 @@ npm install
 npm run dev          # http://localhost:3000
 npm run build        # static site in out/ (no server needed)
 npm run deploy-zip   # out/ -> site-deploy.zip (index.html at the root)
+
+npm run build:alwawan                 # Al Wawan in out-alwawan/
+npm run dev:alwawan                   # Al Wawan at http://localhost:3000
+BRAND=alwawan npm run deploy-zip      # out-alwawan/ -> alwawan-deploy.zip
 ```
 
 `npm run build` and `npm run dev` first run `scripts/optimize-images.mjs`,
@@ -44,15 +50,41 @@ Put the brand's files in the folder the config points to, e.g.
 Make the preview image with
 `node scripts/make-og.mjs <logo for dark backgrounds> <photo> "<accent>" public/og.jpg`.
 
-Then run `npm run build`. To keep several brands side by side, copy the whole
-`kitchen-template` folder once per brand and edit its `brand.config.ts`.
+Then run `npm run build`.
+
+## Several brands in one folder
+
+`BRAND=<id> npm run build` builds `brands/<id>/brand.config.ts` instead of
+`brand.config.ts` (same code, same options) into `out-<id>/`; `out/` and the
+default brand are left alone. Each export keeps only its own brand's files
+from `public/brands/` (`scripts/finish-build.mjs`). Add a shortcut like
+`"build:<id>": "BRAND=<id> npm run build"` to package.json.
+
+Options a brand can add on top of the ones above (all optional, see
+`lib/brand-types.ts`):
+
+- `home`: the home page sections and their order, including `kitchens`
+  (cards that load a kitchen in the designer), `planner` (the 3D designer on
+  the home page) and `showrooms` (several addresses with map links, `hours`,
+  WhatsApp and `email`).
+- `hero: "logo"` (logo, `since`, title and one button), `header` (hide the
+  nav or WhatsApp button), `mainSite` (header link), `footer: "dark"`,
+  `iconFrames: "neutral"`.
+- `copy`: the brand's own wording for any interface text, per language.
+- `catalog`: the designer's door styles, colours, worktops, backsplashes,
+  handles, island tops and open-shelf colours for this brand.
+- `planner.show`: opt-in planner options from `catalog.ts`, e.g. decorative
+  glass, silver/champagne frames, a lit glass tall cabinet.
+- `kitchens[].shape` (layout and wall lengths) and `blurb`; `galleryCaptions`.
+- `demoRobots: "noindex"` for a demo that should only carry `noindex`.
 
 ## Where things are
 
 | Path | What |
 |---|---|
 | `brand.config.ts` | Everything about the brand (see above). |
-| `kitchen.catalog.ts` | What the 3D designer offers (layouts, colours, worktops, handles, extras), with labels in both languages. Shared by all brands. |
+| `brands/<id>/brand.config.ts` | Other brands, built with `BRAND=<id>` (see above). |
+| `kitchen.catalog.ts` | What the 3D designer offers (layouts, colours, worktops, handles, extras), with labels in both languages. Shared by all brands; a brand can replace lists with `catalog`. |
 | `i18n/en.ts`, `i18n/ar.ts` | Every interface text. `{brand}`, `{tagline}`, `{city}` are filled in from the config. |
 | `app/` | Routes: `/` and `/design/` in the default language, `/ar/…` (or `/en/…`) for the other one. |
 | `components/` | Page sections. `components/kitchen-configurator/` is the 3D designer (see its README). |

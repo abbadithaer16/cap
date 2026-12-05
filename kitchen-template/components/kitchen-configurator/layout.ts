@@ -682,6 +682,9 @@ export function applyPlannerStyle(state: KitchenState, dims: Dimensions, style: 
       tap: has(planner.taps, style.sink.tap) ? style.sink.tap : undefined,
     },
     tall: has(planner.tall, style.tall) ? style.tall : undefined,
+    tallGlass:
+      style.tallGlass && has(planner.glass, style.tallGlass.type) && has(planner.frames, style.tallGlass.frame) ? style.tallGlass : undefined,
+    openUppers: has(planner.wall, "open") ? style.openUppers : undefined,
   };
   if (style.sink) style.sink = Object.fromEntries(Object.entries(style.sink).filter(([, v]) => v)) as PlannerStyle["sink"];
   let next = state;
@@ -699,11 +702,23 @@ export function applyPlannerStyle(state: KitchenState, dims: Dimensions, style: 
     const doors = units.wall.filter((u) => u.kind === "door" || u.kind === "door2");
     const glassIds = new Set<string>();
     const g = style.glassUppers;
+    // Open shelves at the free ends of the run (before glass, which then takes the next doors).
+    const openIds = new Set<string>();
+    if (style.openUppers === "exposed") {
+      const real = units.wall.filter((u) => u.kind !== "filler");
+      const ends = [run.exposedStart ? real[0] : undefined, run.exposedEnd && !run.tall ? real[real.length - 1] : undefined];
+      for (const u of ends) if (u && (u.kind === "door" || u.kind === "door2")) openIds.add(u.id);
+    }
     if (g && (g.where === "all" || (g.where === "main" && run.main) || g.where === "ends")) {
-      const pick = g.where === "ends" ? (doors.length > 2 ? [doors[0], doors[doors.length - 1]] : doors.slice(-1)) : doors;
+      const free = doors.filter((u) => !openIds.has(u.id));
+      const pick = g.where === "ends" ? (free.length > 2 ? [free[0], free[free.length - 1]] : free.slice(-1)) : free;
       for (const u of pick) glassIds.add(u.id);
     }
     const wall = units.wall.map((u): Unit => {
+      if (openIds.has(u.id)) {
+        changed = true;
+        return { ...u, kind: "open", accessory: null };
+      }
       if (glassIds.has(u.id)) {
         changed = true;
         return { ...u, kind: "glass", glass: { ...g!.glass } };
@@ -716,7 +731,11 @@ export function applyPlannerStyle(state: KitchenState, dims: Dimensions, style: 
     });
     if (changed) next = withList(next, run.key, "wall", wall);
 
-    if (run.tall && style.tall) next = withRunExtra(next, run.key, "tall", { id: "tall", w: round1(run.tall[1] - run.tall[0]), kind: style.tall });
+    if (run.tall && style.tall) {
+      const tall: Unit = { id: "tall", w: round1(run.tall[1] - run.tall[0]), kind: style.tall };
+      if (style.tall === "glass") tall.glass = { ...(style.tallGlass ?? { type: "smoked", frame: "black", led: true }) };
+      next = withRunExtra(next, run.key, "tall", tall);
+    }
   }
   return next;
 }
@@ -768,4 +787,14 @@ export function accessoryTargets(sel: Pick<Selection, "zone">, unit: Unit): Acce
   if (sel.zone === "tall") return unit.kind === "pantry" ? ["pantry"] : [];
   if (sel.zone === "cornerStart" || sel.zone === "cornerEnd") return ["corner"];
   return [];
+}
+
+/** Does the design have open shelves (an "open" cabinet on a wall or the island)? */
+export function hasOpenShelves(state: KitchenState, dims: Dimensions): boolean {
+  const open = (list: Unit[]) => list.some((u) => u.kind === "open");
+  if (state.island && open(islandUnits(state, dims))) return true;
+  return runDefs(state, dims).some((run) => {
+    const u = runUnits(state, run, dims);
+    return open(u.base) || open(u.wall);
+  });
 }

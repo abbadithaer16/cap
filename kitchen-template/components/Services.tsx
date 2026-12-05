@@ -1,4 +1,21 @@
-import { Bath, CookingPot, Microwave, Palette, Shirt, Sofa } from "lucide-react";
+import {
+  AirVent,
+  AppWindow,
+  Bath,
+  Blinds,
+  Building2,
+  CookingPot,
+  DoorClosed,
+  DoorOpen,
+  Fence,
+  Gem,
+  Microwave,
+  Palette,
+  Shirt,
+  Sofa,
+  Sun,
+  WashingMachine,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import brand from "@/brand.config";
@@ -14,12 +31,23 @@ const ICONS: Record<ServiceIcon, LucideIcon> = {
   living: Sofa,
   appliance: Microwave,
   design: Palette,
+  laundry: WashingMachine,
+  entrance: DoorOpen,
+  window: AppWindow,
+  door: DoorClosed,
+  facade: Building2,
+  skylight: Sun,
+  shutter: Blinds,
+  ironwork: Fence,
+  accessories: Gem,
+  airConditioning: AirVent,
 };
 
 /** The brand's services from brand.config.ts: a line icon, a title and one line each. */
 export function Services({ lang }: { lang: Lang }) {
   const services = brand.services ?? [];
   if (services.length === 0) return null;
+  const frame = brand.iconFrames === "neutral" ? "border-line/50" : "border-accent/70";
   return (
     <section id="services" aria-labelledby="services-title" className="border-t border-line/30">
       <div className={`${container} py-14 lg:py-24`}>
@@ -31,12 +59,12 @@ export function Services({ lang }: { lang: Lang }) {
             const Icon = ICONS[s.icon];
             return (
               <li key={s.title.en} className="flex items-center gap-4 border-b border-line/30 py-5">
-                <span className="grid size-12 shrink-0 place-items-center rounded-md border border-accent/70 text-ink" aria-hidden="true">
+                <span className={`grid size-12 shrink-0 place-items-center rounded-md border ${frame} text-ink`} aria-hidden="true">
                   <Icon className="size-6" strokeWidth={1.5} />
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-lg leading-snug font-bold">{s.title[lang]}</h3>
-                  <p className="text-[15px] leading-snug text-muted">{s.text[lang]}</p>
+                  {s.text && <p className="text-[15px] leading-snug text-muted">{s.text[lang]}</p>}
                 </div>
               </li>
             );

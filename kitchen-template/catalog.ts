@@ -11,6 +11,10 @@
  * Groups: width, base, wall, tall, appliance, hob, hood, fridge, glass,
  * frame, sink, sinkMaterial, tap, accessory.
  *
+ * Options marked `optIn: true` are off unless a brand lists them in
+ * `planner.show`, for example:
+ *   show: ["glass.decorative", "frame.silver", "tall.glass"]
+ *
  * Kitchen colours, worktops, handles and room options live in
  * kitchen.catalog.ts.
  */
@@ -47,6 +51,7 @@ export const plannerCatalog = {
   tall: [
     { id: "pantry", label: L("Pantry", "خزانة مؤونة") },
     { id: "ovenTower", label: L("Oven 60 + microwave", "فرن 60 ومايكرويف") },
+    { id: "glass", optIn: true, label: L("Glass display, lit", "خزانة زجاج بإضاءة") },
   ],
 
   /** Appliances for a base "appliance space"; the cabinet takes their width. */
@@ -78,11 +83,14 @@ export const plannerCatalog = {
     { id: "frosted", label: L("Frosted", "مصنفر") },
     { id: "fluted", label: L("Fluted", "مضلّع") },
     { id: "smoked", label: L("Smoked", "مدخّن") },
+    { id: "decorative", optIn: true, label: L("Decorative", "زجاج مزخرف") },
   ],
   frames: [
     { id: "black", color: "#1C1C1C", label: L("Black", "أسود") },
     { id: "bronze", color: "#8C6A43", label: L("Bronze", "برونزي") },
     { id: "gold", color: "#C9A55C", label: L("Gold", "ذهبي") },
+    { id: "silver", optIn: true, color: "#C3C7CB", label: L("Silver", "فضي") },
+    { id: "champagne", optIn: true, color: "#C8B58F", label: L("Champagne", "شامبين") },
   ],
 
   sinks: [
@@ -134,11 +142,27 @@ const GROUP: Record<ListKey, string> = {
   accessories: "accessory",
 };
 
-/** The planner options in one language, without the ones the brand hides. */
-export function plannerFor(lang: Lang, hide: readonly string[] = []): PlannerConfig {
+/** The option without its `optIn` mark (options that have none are returned as they are). */
+function withoutOptIn<T extends { optIn?: boolean }>(o: T): T {
+  if (!("optIn" in o)) return o;
+  const { optIn: _optIn, ...rest } = o;
+  return rest as T;
+}
+
+/**
+ * The planner options in one language: without the ones the brand hides,
+ * and with the opt-in ones only when the brand shows them.
+ */
+export function plannerFor(lang: Lang, hide: readonly string[] = [], show: readonly string[] = []): PlannerConfig {
   const hidden = new Set(hide);
-  const pick = <T extends { id: string; label: Localized }>(key: ListKey, list: readonly T[]) =>
-    list.filter((o) => !hidden.has(`${GROUP[key]}.${o.id}`)).map((o) => ({ ...o, label: o.label[lang] }));
+  const shown = new Set(show);
+  const pick = <T extends { id: string; label: Localized; optIn?: boolean }>(key: ListKey, list: readonly T[]) =>
+    list
+      .filter((o) => {
+        const k = `${GROUP[key]}.${o.id}`;
+        return !hidden.has(k) && (!o.optIn || shown.has(k));
+      })
+      .map((o) => ({ ...withoutOptIn(o), label: o.label[lang] }));
   const widths = (list: readonly number[]) => list.filter((w) => !hidden.has(`width.${w}`));
   const c = plannerCatalog;
   return {

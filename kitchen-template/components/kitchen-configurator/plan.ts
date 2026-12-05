@@ -14,14 +14,14 @@
  * that is instanced or built elsewhere: pendants, spots, stools, the dining
  * table, plants and the small props on the worktop.
  */
-import { BoxGeometry, BufferGeometry, CylinderGeometry, Matrix4, PlaneGeometry, Vector3 } from "three";
+import { BoxGeometry, BufferGeometry, CylinderGeometry, Matrix4, PlaneGeometry, Quaternion, Vector3 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { ISLAND_DEPTH, ISLAND_OVERHANG, fridgeFit, islandSlot } from "./fit";
 import { END_ID, MIN_FREE_PICK, baseSpan, canOpen, islandUnits, place, runDefs, runUnits, selectionKey, wallSpan } from "./layout";
 import type { PlacedUnit, RunDef, Selection } from "./layout";
 import { DEFAULT_SINK } from "./layout";
-import type { AccessoryId, Dimensions, DoorStyleId, FrameId, GlassType, HandleTypeId, HobId, KitchenState, SinkSize, SinkSpec, TapId, Unit } from "./types";
+import type { AccessoryId, Dimensions, DoorStyleId, FrameId, GlassSpec, GlassType, HandleTypeId, HobId, KitchenState, SinkSize, SinkSpec, TapId, Unit } from "./types";
 
 export type Zone = "upper" | "lower" | "island";
 
@@ -49,9 +49,13 @@ export type MatKey =
   | "glassFrosted"
   | "glassFluted"
   | "glassSmoked"
+  | "glassDecor"
   | "frameBlack"
   | "frameBronze"
   | "frameGold"
+  | "frameSilver"
+  | "frameChampagne"
+  | "shelf"
   | "cabLed"
   | "cabGlow"
   | "granite"
@@ -72,11 +76,24 @@ const TEXTURED: ReadonlySet<MatKey> = new Set<MatKey>([
   "splash",
   "glassFluted",
   "granite",
+  "shelf",
 ]);
 
 /** Glass and frame materials of glass-door cabinets, by catalogue id. */
-const GLASS_KEYS: Record<GlassType, MatKey> = { clear: "glassClear", frosted: "glassFrosted", fluted: "glassFluted", smoked: "glassSmoked" };
-const FRAME_KEYS: Record<FrameId, MatKey> = { black: "frameBlack", bronze: "frameBronze", gold: "frameGold" };
+const GLASS_KEYS: Record<GlassType, MatKey> = {
+  clear: "glassClear",
+  frosted: "glassFrosted",
+  fluted: "glassFluted",
+  smoked: "glassSmoked",
+  decorative: "glassDecor",
+};
+const FRAME_KEYS: Record<FrameId, MatKey> = {
+  black: "frameBlack",
+  bronze: "frameBronze",
+  gold: "frameGold",
+  silver: "frameSilver",
+  champagne: "frameChampagne",
+};
 const TAP_KEYS: Record<TapId, MatKey> = { chrome: "tapChrome", black: "tapBlack", gold: "tapGold" };
 /** Bowls per sink size (the cabinet takes the sink's width). */
 const SINK_BOWLS: Record<SinkSize, 1 | 2> = { single60: 1, single80: 1, double100: 2, double120: 2 };
@@ -174,6 +191,9 @@ interface FreeCell {
 }
 
 const GAP = 0.2; // half of the 4 mm gap between fronts
+/** Extra thickness of a thick island worktop (3 + 5 = 8 cm). */
+const THICK_TOP = 5;
+const DEFAULT_TALL_GLASS: GlassSpec = { type: "smoked", frame: "black", led: true };
 const FRONT_T = 1.8; // front thickness
 const PANEL_T = 1.8; // end panel thickness
 const WINDOW = { width: 110, sill: 95, top: 215 };
@@ -188,7 +208,7 @@ function toWorld(m: Matrix4, u: number, y: number, v: number, angle: number): Pl
 }
 
 export function buildKitchen(state: KitchenState, dims: Dimensions, options: BuildOptions = {}): KitchenPlan {
-  const b = new Builder(dims, state.door, state.handle);
+  const b = new Builder(dims, state.door, state.handle, !!state.shelf);
   const D = dims.baseDepth;
   const WD = dims.wallDepth;
   const H = dims.ceiling;
@@ -231,7 +251,8 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
     const wall = place(units.wall, wallSpan(run, dims));
     buildRun(b, run, dims, { base, wall, extras: state.cabinets?.[run.key] }, { free, wallSpots, ledRanges, picks, openParts, open });
   }
-  if (island) buildIsland(b, island, dims, seated, islandUnits(state, dims), { picks, openParts, open });
+  const thickIsland = !!island && state.islandTop === "thick";
+  if (island) buildIsland(b, island, dims, seated, islandUnits(state, dims), { picks, openParts, open }, thickIsland);
 
   // LED strips under the wall units and the light they throw on the
   // backsplash and worktop (additive gradient planes).
@@ -270,6 +291,7 @@ export function buildKitchen(state: KitchenState, dims: Dimensions, options: Bui
 
   // Island: stools, pendants, fruit bowl.
   if (island) {
+    const top = dims.baseHeight + dims.worktop + (thickIsland ? THICK_TOP : 0);
     const L = island.length;
     const zTopCenter = island.z0 + (seated ? (ISLAND_DEPTH + ISLAND_OVERHANG) / 2 : ISLAND_DEPTH / 2);
     const islandHood = islandUnits(state, dims).some((u) => u.hob && u.hood === "island");
@@ -607,6 +629,7 @@ function buildRun(
     const side: Side = run.exposedEnd ? "start" : "end";
     const tall = units.extras?.tall;
     if (tall?.kind === "ovenTower") buildOvenTower(b, m, run.tall, dims, side);
+    else if (tall?.kind === "glass") buildGlassTall(b, m, run.tall, dims, side, tall.glass ?? DEFAULT_TALL_GLASS);
     else if (isOpen("tall", tall ?? { id: "tall", w: 60, kind: "pantry" })) buildOpenTall(b, m, run.angle, run.tall, dims, side, tall?.accessory, out.openParts);
     else buildTall(b, m, run.tall, dims, side, dims.wallBottom);
     pushPick(out.picks, m, run.angle, sel("tall"), run.tall[0], run.tall[1], 0, dims.tallHeight, 0, D, tall?.accessory);
@@ -633,7 +656,7 @@ function buildBaseUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, 
       b.box(m, "front", u0 + GAP, u1 - GAP, doorBottom, doorTop, D - FRONT_T, D);
       break;
     case "open":
-      b.hollow(m, u0, u1, dims.plinth, baseTop, D - 0.5, [(dims.plinth + baseTop) / 2]);
+      b.hollow(m, u0, u1, dims.plinth, baseTop, D - 0.5, [(dims.plinth + baseTop) / 2], b.shelfKey);
       break;
     case "sink":
       buildSink(b, m, u0, u1, dims, unit.sink ?? DEFAULT_SINK);
@@ -666,7 +689,7 @@ function buildWallUnit(b: Builder, m: Matrix4, p: PlacedUnit, dims: Dimensions, 
   const wt = dims.wallBottom + dims.wallHeight;
   const y0 = b.handle === "gola" ? wb - 2.5 : wb + 0.2;
   if (unit.kind === "open") {
-    b.hollow(m, u0, u1, wb, wt, WD - 0.5, [wb + dims.wallHeight / 2]);
+    b.hollow(m, u0, u1, wb, wt, WD - 0.5, [wb + dims.wallHeight / 2], b.shelfKey);
     return;
   }
   if (unit.kind === "appliance" && (unit.hood === "chimney60" || unit.hood === "chimney90")) {
@@ -766,6 +789,35 @@ function buildOvenTower(b: Builder, m: Matrix4, [t0, t1]: [number, number], dims
     const hu = side === "end" ? u1 - 4 : u0 + 4;
     b.handleAt(m, hu, ovenBottom - 12, D, "y", 20);
     b.handleAt(m, hu, mwTop + 10, D, "y", 16);
+  }
+}
+
+/** Tall display cabinet: shelves behind two framed glass doors (lower and upper), optional light inside. */
+function buildGlassTall(b: Builder, m: Matrix4, [t0, t1]: [number, number], dims: Dimensions, side: Side, glass: GlassSpec) {
+  const D = dims.baseDepth;
+  const H = dims.tallHeight;
+  b.zone = "lower";
+  b.box(m, "carcass", t0, t1, 0, dims.plinth, 0, D - 5);
+  b.box(m, "front", t0, t0 + PANEL_T, 0, H, 0, D);
+  b.box(m, "front", t1 - PANEL_T, t1, 0, H, 0, D);
+  b.box(m, "front", t0 + PANEL_T, t1 - PANEL_T, H - PANEL_T, H, 0, D - FRONT_T);
+  const u0 = t0 + PANEL_T;
+  const u1 = t1 - PANEL_T;
+  const split = 90;
+  const inner = [dims.plinth + 40, split, 125, 160, 190];
+  b.hollow(m, u0, u1, dims.plinth, H - PANEL_T, D - FRONT_T, inner);
+  if (glass.led) {
+    b.box(m, "cabLed", u0 + 3, u1 - 3, H - 2 * PANEL_T - 0.6, H - 2 * PANEL_T - 0.1, D - 12, D - 9);
+    b.plane(m, "cabGlow", u0 + PANEL_T, u1 - PANEL_T, split + 2, H - 2 * PANEL_T, 1.2, "vertical");
+  }
+  const frame = FRAME_KEYS[glass.frame];
+  const pane = GLASS_KEYS[glass.type];
+  b.glassDoor(m, u0 + GAP, u1 - GAP, dims.plinth + 0.5, split - 0.2, D, frame, pane);
+  b.glassDoor(m, u0 + GAP, u1 - GAP, split + 0.2, H - PANEL_T - 0.2, D, frame, pane);
+  if (b.handle !== "gola") {
+    const hu = side === "end" ? u1 - 4 : u0 + 4;
+    b.handleAt(m, hu, split - 0.2 - 6 - 10, D, "y", 20);
+    b.handleAt(m, hu, split + 0.2 + 6 + 10, D, "y", 20);
   }
 }
 
@@ -918,7 +970,10 @@ function buildIsland(
   seated: boolean,
   units: Unit[],
   out: { picks: PickBox[]; openParts: OpenPart[]; open: string | null },
+  thick = false,
 ) {
+  // A thick worktop sits on the same cabinets; sinks and hobs sit on its top.
+  if (thick) dims = { ...dims, worktop: dims.worktop + THICK_TOP };
   const L = island.length;
   const Dp = ISLAND_DEPTH;
   // With seating, the fronts face the kitchen and the overhang faces the room.
@@ -978,7 +1033,7 @@ function runAxes(angle: number) {
 
 /** A second builder for the parts that move (same zone, door style and handles). */
 function mover(b: Builder) {
-  const mv = new Builder(b.dims, b.door, b.handle);
+  const mv = new Builder(b.dims, b.door, b.handle, b.shelves);
   mv.zone = b.zone;
   return mv;
 }
@@ -1269,7 +1324,14 @@ class Builder {
     readonly dims: Dimensions,
     readonly door: DoorStyleId,
     readonly handle: HandleTypeId,
+    /** Open shelves have a colour of their own ("shelf" material). */
+    readonly shelves = false,
   ) {}
+
+  /** Material of open-shelf units. */
+  get shelfKey(): "shelf" | "carcass" {
+    return this.shelves ? "shelf" : "carcass";
+  }
 
   private resolve(key: MatKey | ZonedKey): MatKey {
     return key === "front" || key === "carcass" ? ZONE_KEYS[this.zone][key] : key;
@@ -1373,11 +1435,26 @@ class Builder {
     this.push("ceiling", g);
   }
 
-  /** One door or drawer front (flat or shaker) whose face sits at v = face. */
+  /** One door or drawer front (flat, shaker, classic or frame) whose face sits at v = face. */
   front(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number) {
     const back = face - FRONT_T;
     if (this.door === "flat") {
       this.box(m, "front", u0, u1, y0, y1, back, face);
+      return;
+    }
+    if (this.door === "classic") {
+      this.classicFront(m, u0, u1, y0, y1, face);
+      return;
+    }
+    if (this.door === "frame") {
+      // Aluminium profile (handle colour) around back-painted glass in the cabinet colour.
+      const f = Math.min(2.4, 0.2 * Math.min(u1 - u0, y1 - y0));
+      this.box(m, "handle", u0, u0 + f, y0, y1, back, face);
+      this.box(m, "handle", u1 - f, u1, y0, y1, back, face);
+      this.box(m, "handle", u0 + f, u1 - f, y0, y0 + f, back, face);
+      this.box(m, "handle", u0 + f, u1 - f, y1 - f, y1, back, face);
+      this.box(m, "front", u0 + f, u1 - f, y0 + f, y1 - f, back, face - 0.7);
+      this.box(m, "glassClear", u0 + f, u1 - f, y0 + f, y1 - f, face - 0.7, face - 0.5);
       return;
     }
     // Shaker: 6 cm frame (narrower on short drawer fronts) around a recessed panel.
@@ -1390,17 +1467,50 @@ class Builder {
   }
 
   /**
+   * Classic door: raised panel in a frame, the top rail arched on doors (the
+   * panel rises towards the middle), straight on drawer fronts. The arch is
+   * built from narrow slices.
+   */
+  private classicFront(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number) {
+    const back = face - FRONT_T;
+    const w = u1 - u0;
+    const h = y1 - y0;
+    const f = Math.min(7, 0.22 * Math.min(w, h));
+    this.box(m, "front", u0, u0 + f, y0, y1, back, face);
+    this.box(m, "front", u1 - f, u1, y0, y1, back, face);
+    this.box(m, "front", u0 + f, u1 - f, y0, y0 + f, back, face);
+    const i0 = u0 + f;
+    const i1 = u1 - f;
+    const arch = h >= 40 && w >= 25;
+    const rise = arch ? Math.min(9, h * 0.12) : 0;
+    const n = arch ? Math.max(5, Math.min(15, Math.round((i1 - i0) / 2.5))) : 1;
+    const bevel = Math.min(3, 0.14 * Math.min(i1 - i0, h - 2 * f));
+    for (let k = 0; k < n; k++) {
+      const a = i0 + ((i1 - i0) * k) / n;
+      const c = i0 + ((i1 - i0) * (k + 1)) / n;
+      const x = ((a + c) / 2 - (i0 + i1) / 2) / ((i1 - i0) / 2);
+      const panelTop = y1 - f - rise * x * x;
+      this.box(m, "front", a, c, panelTop, y1, back, face);
+      // Bevelled border (recessed), then the raised field.
+      this.box(m, "front", a, c, y0 + f, panelTop, back, face - 0.9);
+      const fa = Math.max(a, i0 + bevel);
+      const fc = Math.min(c, i1 - bevel);
+      if (fc - fa > 0.2 && panelTop - bevel > y0 + f + bevel) this.box(m, "front", fa, fc, y0 + f + bevel, panelTop - bevel, back, face - 0.25);
+    }
+  }
+
+  /**
    * An open-fronted cabinet: sides, back, top, bottom and shelves at the
    * given heights, in the zone's carcass material (fronts at depth `face`).
    */
-  hollow(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number, shelves: number[] = []) {
+  hollow(m: Matrix4, u0: number, u1: number, y0: number, y1: number, face: number, shelves: number[] = [], key: "carcass" | "shelf" = "carcass") {
     const t = PANEL_T;
-    this.box(m, "carcass", u0, u0 + t, y0, y1, 0, face);
-    this.box(m, "carcass", u1 - t, u1, y0, y1, 0, face);
-    this.box(m, "carcass", u0 + t, u1 - t, y0, y0 + t, 0, face);
-    this.box(m, "carcass", u0 + t, u1 - t, y1 - t, y1, 0, face);
-    this.box(m, "carcass", u0 + t, u1 - t, y0 + t, y1 - t, 0, 1);
-    for (const y of shelves) this.box(m, "carcass", u0 + t, u1 - t, y - t / 2, y + t / 2, 1, face - 1);
+    this.box(m, key, u0, u0 + t, y0, y1, 0, face);
+    this.box(m, key, u1 - t, u1, y0, y1, 0, face);
+    this.box(m, key, u0 + t, u1 - t, y0, y0 + t, 0, face);
+    this.box(m, key, u0 + t, u1 - t, y1 - t, y1, 0, face);
+    this.box(m, key, u0 + t, u1 - t, y0 + t, y1 - t, 0, 1);
+    for (const y of shelves) this.box(m, key, u0 + t, u1 - t, y - t / 2, y + t / 2, 1, face - 1);
   }
 
   /** Glass door: a slim metal frame (face at v = face) around a glass pane. */
@@ -1469,14 +1579,30 @@ class Builder {
     const c = u1 - GAP;
     const bottom = this.handle === "gola" ? y0 - 2.5 : y0 + 0.2;
     this.front(m, a, c, bottom, y1 - 0.2, face);
-    if (this.handle === "bar") this.handleAt(m, (a + c) / 2, y0 + 4, face, "u", 24);
+    if (this.handle === "bar" || this.handle === "slim" || this.handle === "curved") this.handleAt(m, (a + c) / 2, y0 + 4, face, "u", 24);
     if (this.handle === "knob") this.knobAt(m, (a + c) / 2, y0 + 5, face);
   }
 
-  /** Bar handle centred at (u, y) on a front whose face is at v = face. */
+  /** Handle centred at (u, y) on a front whose face is at v = face: bar, slim bar, bow or knob (none for push-to-open). */
   handleAt(m: Matrix4, u: number, y: number, face: number, axis: "u" | "y", length: number) {
+    if (this.handle === "push") return;
     if (this.handle === "knob") {
       this.knobAt(m, u, y, face);
+      return;
+    }
+    if (this.handle === "curved") {
+      this.bowAt(m, u, y, face, axis, Math.min(length, 14));
+      return;
+    }
+    if (this.handle === "slim") {
+      // Long, thin bar close to the front.
+      const len = length * 1.25;
+      this.cyl(m, "handle", axis, [u, y, face + 2], 0.35, len, 10);
+      const inset = len / 2 - 1.5;
+      for (const s of [-inset, inset]) {
+        const p: [number, number, number] = axis === "y" ? [u, y + s, face + 1] : [u + s, y, face + 1];
+        this.cyl(m, "handle", "v", p, 0.3, 2, 8);
+      }
       return;
     }
     const out = face + 2.6;
@@ -1486,6 +1612,33 @@ class Builder {
       const p: [number, number, number] = axis === "y" ? [u, y + s, face + 1.3] : [u + s, y, face + 1.3];
       this.cyl(m, "handle", "v", p, 0.4, 2.6, 8);
     }
+  }
+
+  /** Classic bow handle: an arc standing off the front, with two round feet. */
+  bowAt(m: Matrix4, u: number, y: number, face: number, axis: "u" | "y", length: number) {
+    const at = (s: number, v: number): [number, number, number] => (axis === "y" ? [u, y + s, v] : [u + s, y, v]);
+    const n = 8;
+    let prev = at(-length / 2, face + 0.5);
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const p = at(-length / 2 + length * t, face + 0.5 + 2.4 * Math.sin(Math.PI * t));
+      this.seg(m, "handle", prev, p, 0.5);
+      prev = p;
+    }
+    for (const s of [-length / 2, length / 2]) this.cyl(m, "handle", "v", at(s, face + 0.4), 0.85, 0.8, 12);
+  }
+
+  /** Cylinder between two points (run space). */
+  seg(m: Matrix4, key: MatKey, a: [number, number, number], c: [number, number, number], radius: number) {
+    const from = new Vector3(...a);
+    const dir = new Vector3(...c).sub(from);
+    const len = dir.length();
+    if (len < 0.01) return;
+    const g = new CylinderGeometry(radius, radius, len + radius, 8);
+    g.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), dir.normalize()));
+    g.translate((a[0] + c[0]) / 2, (a[1] + c[1]) / 2, (a[2] + c[2]) / 2);
+    g.applyMatrix4(m);
+    this.push(key, g);
   }
 
   knobAt(m: Matrix4, u: number, y: number, face: number) {

@@ -4,9 +4,11 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "node scripts/optimize-images.mjs && next dev",
-    "build": "node scripts/optimize-images.mjs && next build",
+    "build": "node scripts/optimize-images.mjs && next build && node scripts/finish-build.mjs",
     "typecheck": "tsc --noEmit",
-    "deploy-zip": "node scripts/zip-out.mjs"
+    "deploy-zip": "node scripts/zip-out.mjs",
+    "build:alwawan": "BRAND=alwawan npm run build",
+    "dev:alwawan": "BRAND=alwawan npm run dev"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

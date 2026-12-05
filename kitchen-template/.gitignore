@@ -7,3 +7,5 @@ next-env.d.ts
 public/_img
 .generated
 *-deploy.zip
+# other brands: BRAND=<id> npm run build
+out-*

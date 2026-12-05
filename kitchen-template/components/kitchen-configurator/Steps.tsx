@@ -19,6 +19,8 @@ interface StepProps {
   text: ConfiguratorText;
   islandFits: boolean;
   fridgeNeededWall: number | null;
+  /** The design has open-shelf units (for the shelf colour choice). */
+  hasOpenShelves?: boolean;
   target: TargetChoice;
   setTarget: (t: TargetChoice) => void;
   update: (patch: Partial<KitchenState>) => void;
@@ -35,6 +37,9 @@ export function swatchStyle(c: CabinetColor): CSSProperties {
       backgroundColor: base,
       backgroundImage: `repeating-linear-gradient(96deg, ${base} 0 3px, ${dark} 3px 4px, ${base} 4px 7px, ${light} 7px 8px)`,
     };
+  }
+  if (c.metallic) {
+    return { backgroundColor: c.color, backgroundImage: "linear-gradient(135deg, rgb(255 255 255 / 0.5), transparent 45%, rgb(0 0 0 / 0.18))" };
   }
   return { backgroundColor: c.color };
 }
@@ -202,6 +207,15 @@ export function StepContent(props: StepProps) {
           disabled={!islandFits}
           onChange={(v) => update({ island: v })}
         />
+        {config.islandTops && config.islandTops.length > 1 && state.island && islandFits && (
+          <Chips
+            legend={text.islandTop}
+            name={`${idPrefix}-island-top`}
+            options={config.islandTops}
+            value={state.islandTop ?? "standard"}
+            onChange={(v) => update({ islandTop: v })}
+          />
+        )}
       </div>
     );
   }
@@ -245,7 +259,12 @@ export function StepContent(props: StepProps) {
           <div className="grid grid-cols-3 gap-2">
             {config.backsplashes.map((b) => (
               <Tile key={b.id} name={`${idPrefix}-splash`} checked={state.backsplash === b.id} onSelect={() => update({ backsplash: b.id })}>
-                <BacksplashSwatch kind={b.kind} glass={glass} worktop={<WorktopSwatch kind={top.kind} color={top.color} accents={top.accents} />} />
+                <BacksplashSwatch
+                  kind={b.kind}
+                  glass={glass}
+                  worktop={<WorktopSwatch kind={top.kind} color={top.color} accents={top.accents} />}
+                  panel={b.surface && <WorktopSwatch kind={b.surface.kind} color={b.surface.color} accents={b.surface.accents} />}
+                />
                 <span className="text-xs font-bold leading-snug">{b.label}</span>
               </Tile>
             ))}
@@ -269,7 +288,8 @@ export function StepContent(props: StepProps) {
             ))}
           </div>
         </fieldset>
-        {state.handle === "gola" ? (
+        {/* Gola and push-to-open show no handle; aluminium frame doors still use the colour. */}
+        {(state.handle === "gola" || state.handle === "push") && state.door !== "frame" ? (
           <Note>{text.handleColorHidden}</Note>
         ) : (
           <fieldset>
@@ -297,7 +317,7 @@ export function StepContent(props: StepProps) {
 
 /* ------------------------------------------------------------------ */
 
-function ColorStep({ state, config, text, target, setTarget, update, idPrefix }: StepProps) {
+function ColorStep({ state, config, text, target, setTarget, update, idPrefix, hasOpenShelves }: StepProps) {
   const targets: TargetChoice[] = state.island ? ["all", "upper", "lower", "island"] : ["all", "upper", "lower"];
   const active: ColorTarget[] = target === "all" ? (state.island ? ["upper", "lower", "island"] : ["upper", "lower"]) : [target];
   const current = state.colors[active[0]];
@@ -311,7 +331,10 @@ function ColorStep({ state, config, text, target, setTarget, update, idPrefix }:
     update({ colors });
   };
   const isChecked = (id: string) => allSame && current === id;
-  const anyPaint = active.some((k) => findColor(config, state.colors[k]).kind === "paint");
+  const activeColors = active.map((k) => findColor(config, state.colors[k]));
+  // Colours with a finish of their own ("White gloss") take no matte/gloss choice.
+  const anyPaint = activeColors.some((c) => c.kind === "paint" && !c.finish);
+  const anyFixed = activeColors.some((c) => c.kind === "paint" && !!c.finish);
   const custom = allSame && isCustomColor(current) ? current : null;
   const targetLabel = (t: TargetChoice) => text.colorTargets[t];
   const selected =
@@ -400,8 +423,33 @@ function ColorStep({ state, config, text, target, setTarget, update, idPrefix }:
           value={state.paint}
           onChange={(v) => update({ paint: v })}
         />
-      ) : (
+      ) : anyFixed ? null : (
         <Note>{text.woodFinishNote}</Note>
+      )}
+
+      {config.shelfColors && config.shelfColors.length > 0 && hasOpenShelves && (
+        <fieldset>
+          <legend className="mb-3 font-display text-sm font-bold text-ink">{text.shelfColor}</legend>
+          <div className="flex flex-wrap gap-x-2 gap-y-3">
+            <Swatch
+              name={`${idPrefix}-shelf`}
+              checked={!state.shelf}
+              onSelect={() => update({ shelf: undefined })}
+              style={swatchStyle(findColor(config, state.colors.upper))}
+              label={text.shelfSame}
+            />
+            {config.shelfColors.map((c) => (
+              <Swatch
+                key={c.id}
+                name={`${idPrefix}-shelf`}
+                checked={state.shelf === c.id}
+                onSelect={() => update({ shelf: c.id })}
+                style={swatchStyle(c)}
+                label={c.label}
+              />
+            ))}
+          </div>
+        </fieldset>
       )}
     </div>
   );

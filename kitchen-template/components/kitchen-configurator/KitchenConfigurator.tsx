@@ -11,7 +11,18 @@ import { hasWebGL, isLowPowerDevice, isMobileDevice, prefersReducedMotion } from
 import { fridgeFit, islandSlot } from "./fit";
 import { WhatsAppGlyph } from "./icons";
 import type { KitchenCanvasHandle } from "./KitchenCanvas";
-import { addInSpace, applyPlannerStyle, editUnit, normalizeCabinets, parseSelection, removeUnit, selectableKeys, selectedInfo, widthForSpace } from "./layout";
+import {
+  addInSpace,
+  applyPlannerStyle,
+  editUnit,
+  hasOpenShelves as openShelves,
+  normalizeCabinets,
+  parseSelection,
+  removeUnit,
+  selectableKeys,
+  selectedInfo,
+  widthForSpace,
+} from "./layout";
 import { buildMessage, makeReference, summarize, whatsappUrl } from "./message";
 import { composeSnapshot, downloadBlob } from "./snapshot";
 import { STEP_KEYS, StepContent } from "./Steps";
@@ -34,6 +45,10 @@ export interface KitchenConfiguratorProps {
   /** Small line under the 3D view. */
   footnote?: ReactNode;
   className?: string;
+  /** Show the kitchens strip above the 3D view (off when the page shows the kitchens itself). Default true. */
+  kitchenStrip?: boolean;
+  /** Heading level of the configurator title (h2 when the page already has an h1). Default "h1". */
+  titleTag?: "h1" | "h2";
 }
 
 type Support = "checking" | "ok" | "none";
@@ -52,16 +67,27 @@ const HISTORY = 40;
 
 /**
  * Apply a kitchen's options on top of the current design (layout and walls
- * stay). Cabinets start again from the automatic layout plus the kitchen's
- * cabinet options.
+ * stay, unless the kitchen has a shape of its own). Cabinets start again
+ * from the automatic layout plus the kitchen's cabinet options.
  */
 function withKitchen(s: KitchenState, k: StartKitchen, config: KitchenConfiguratorConfig, dims: Dimensions) {
   const { layout: _layout, walls: _walls, ...look } = k.state;
-  const next = normalizeState({ ...s, ...look, colors: { ...s.colors, ...(look.colors ?? {}) }, cabinets: undefined }, config);
+  const shape = k.shape ? { layout: k.shape.layout, walls: [...k.shape.walls] as KitchenState["walls"] } : {};
+  const next = normalizeState({ ...s, ...look, ...shape, colors: { ...s.colors, ...(look.colors ?? {}) }, cabinets: undefined }, config);
   return config.planner ? applyPlannerStyle(next, dims, k.planner, config.planner) : next;
 }
 
-export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitchens = [], footnote, className = "" }: KitchenConfiguratorProps) {
+export function KitchenConfigurator({
+  config,
+  whatsapp,
+  brand,
+  dir = "ltr",
+  kitchens = [],
+  footnote,
+  className = "",
+  kitchenStrip = true,
+  titleTag: Title = "h1",
+}: KitchenConfiguratorProps) {
   const text = config.text;
   const dims = useMemo(() => resolveDimensions(config), [config]);
   const idPrefix = useId().replace(/:/g, "");
@@ -256,8 +282,31 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
     setFitToken((t) => t + 1);
     setToast(fill(text.startApplied, k.title));
   };
+  const applyRef = useRef(applyKitchen);
+  applyRef.current = applyKitchen;
+
+  // Links to #start=<kitchen id> on the same page (e.g. kitchen cards above
+  // the configurator) load that kitchen and bring the configurator into view.
+  useEffect(() => {
+    if (kitchens.length === 0) return;
+    const onHash = () => {
+      const id = /^#start=([\w-]+)$/.exec(window.location.hash)?.[1];
+      const kitchen = id ? kitchens.find((k) => k.id === id) : undefined;
+      if (!kitchen) return;
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      applyRef.current(kitchen);
+      rootRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [kitchens]);
 
   const summary = summarize(effective, config, text, dims);
+  // Only with shelf colours in the catalogue: does the design have open shelves to colour?
+  const hasOpenShelves = useMemo(
+    () => Boolean(config.shelfColors?.length) && openShelves(effective, dims),
+    [config.shelfColors, effective, dims],
+  );
   const waHref = whatsappUrl(
     whatsapp.number,
     buildMessage(effective, config, text, whatsapp, dims, { ref: reference, name: sendName, area: sendArea, visit: sendVisit }),
@@ -313,7 +362,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
     <div ref={rootRef} className={`flex flex-col lg:flex-row-reverse ${className}`}>
       {/* Kitchens strip + 3D view */}
       <div className="flex min-h-0 flex-1 flex-col">
-        {kitchens.length > 0 && (
+        {kitchens.length > 0 && kitchenStrip && (
           <div className="border-b border-line/25 bg-page px-4 py-2 lg:flex lg:items-center lg:gap-5 lg:px-5 lg:py-3">
             <h2 id={`${idPrefix}-start`} className="font-display text-xs font-bold text-ink lg:shrink-0 lg:text-sm">
               {text.startTitle}
@@ -467,12 +516,12 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
           </span>
         </button>
 
-        <h1
+        <Title
           id={`${idPrefix}-title`}
           className={info ? "sr-only" : "sr-only lg:not-sr-only lg:px-6 lg:pt-6 lg:pb-4 lg:font-display lg:text-2xl lg:font-bold lg:text-ink"}
         >
           {text.title}
-        </h1>
+        </Title>
 
         {info && planner && (
           <div id={`${panelId}-cabinet`} className={`min-h-0 flex-1 flex-col ${expanded ? "flex" : "hidden"} lg:flex`}>
@@ -569,6 +618,7 @@ export function KitchenConfigurator({ config, whatsapp, brand, dir = "ltr", kitc
             text={text}
             islandFits={islandFits}
             fridgeNeededWall={fridge.neededWall}
+            hasOpenShelves={hasOpenShelves}
             target={target}
             setTarget={setTarget}
             update={update}

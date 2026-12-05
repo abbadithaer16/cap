@@ -1,6 +1,6 @@
 import { colorName, findColor } from "./defaults";
 import { TABLE_CHAIRS, islandSlot } from "./fit";
-import { DEFAULT_SINK, islandUnits, runDefs, runUnits } from "./layout";
+import { DEFAULT_SINK, hasOpenShelves, islandUnits, runDefs, runUnits } from "./layout";
 import type { ColorTarget, ConfiguratorText, Dimensions, KitchenConfiguratorConfig, KitchenState, Unit, WhatsAppTarget } from "./types";
 
 const WALL_COUNT = { I: 1, L: 2, U: 3 } as const;
@@ -29,13 +29,18 @@ export function summarize(state: KitchenState, config: KitchenConfiguratorConfig
   const walls = state.walls.slice(0, WALL_COUNT[state.layout]).map(formatMeters).join(" + ");
   items.push([t.layout, label(config.layouts, state.layout)]);
   items.push([t.walls, `${walls} ${text.meters}`]);
-  items.push([t.island, yesNo(state.island)]);
+  const thickTop = state.island && state.islandTop && state.islandTop !== "standard" && config.islandTops;
+  items.push([t.island, thickTop ? `${text.yes} (${label(config.islandTops!, state.islandTop!)})` : yesNo(state.island)]);
 
   // Step 2-3: door and colours (one name when they all match)
   items.push([t.door, label(config.doorStyles, state.door)]);
   const targets: ColorTarget[] = state.island ? ["upper", "lower", "island"] : ["upper", "lower"];
   const refs = targets.map((k) => state.colors[k]);
-  const painted = refs.some((r) => findColor(config, r).kind === "paint");
+  // Colours with a finish of their own ("White gloss") already say it in their name.
+  const painted = refs.some((r) => {
+    const c = findColor(config, r);
+    return c.kind === "paint" && !c.finish;
+  });
   const finish = painted ? ` (${label(config.paintFinishes, state.paint)})` : "";
   const names: Record<ColorTarget, string> = { upper: t.upper, lower: t.lower, island: t.islandColor };
   if (refs.every((r) => r === refs[0])) {
@@ -43,16 +48,21 @@ export function summarize(state: KitchenState, config: KitchenConfiguratorConfig
   } else {
     items.push([t.colors, `${list(targets.map((k) => `${names[k]} ${colorName(config, state.colors[k], text)}`))}${finish}`]);
   }
+  // Shelf colour only when the design has open shelves to show it.
+  const shelf = state.shelf ? config.shelfColors?.find((c) => c.id === state.shelf) : undefined;
+  if (shelf && hasOpenShelves(state, dims)) items.push([t.shelves, shelf.label]);
 
   // Step 4: worktop and backsplash
   items.push([t.worktop, label(config.worktops, state.worktop)]);
   items.push([t.backsplash, label(config.backsplashes, state.backsplash)]);
 
   // Step 5: handles
+  // Hidden handles have no colour, unless aluminium frame doors use it.
+  const noColor = (state.handle === "gola" || state.handle === "push") && state.door !== "frame";
   items.push([
     t.handles,
-    state.handle === "gola"
-      ? label(config.handleTypes, "gola")
+    noColor
+      ? label(config.handleTypes, state.handle)
       : `${label(config.handleTypes, state.handle)} (${label(config.handleColors, state.handleColor)})`,
   ]);
 
@@ -186,7 +196,14 @@ export function plannerLines(state: KitchenState, config: KitchenConfiguratorCon
         add(counts.appliances, t.oven);
         add(counts.appliances, t.microwave);
       }
-      lines.push(`${name} · ${t.tall}: ${Math.round(run.tall[1] - run.tall[0])} ${tall?.kind === "ovenTower" ? t.tower : t.pantry}${tall ? acc(tall) : ""}`);
+      let what = tall?.kind === "ovenTower" ? t.tower : t.pantry;
+      if (tall?.kind === "glass") {
+        const g = tall.glass ?? { type: "smoked", frame: "black", led: true };
+        const spec = `${lbl(p.glass, g.type)}${sep}${t.frame.replace("{c}", lbl(p.frames, g.frame))}${g.led ? `${sep}LED` : ""}`;
+        add(counts.glass, `${t.tallGlass} (${spec})`);
+        what = t.tallGlass;
+      }
+      lines.push(`${name} · ${t.tall}: ${Math.round(run.tall[1] - run.tall[0])} ${what}${tall ? acc(tall) : ""}`);
     }
     if (run.fridge) add(counts.appliances, `${t.fridge} (${lbl(p.fridges, run.fridge.kind === "integrated" ? "integrated" : "freestanding")})`);
   });

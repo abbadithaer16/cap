@@ -6,10 +6,19 @@
  */
 
 export type LayoutId = "I" | "L" | "U";
-export type DoorStyleId = "flat" | "shaker";
-export type HandleTypeId = "bar" | "knob" | "gola";
+/**
+ * Door fronts. "classic": raised panel with an arched top rail; "frame":
+ * slim aluminium frame (in the handle colour) around back-painted glass in
+ * the cabinet colour. A brand offers the ones listed in its `doorStyles`.
+ */
+export type DoorStyleId = "flat" | "shaker" | "classic" | "frame";
+/** "slim": long thin bar; "curved": classic bow handle; "push": no handle (push to open). */
+export type HandleTypeId = "bar" | "knob" | "gola" | "slim" | "curved" | "push";
 export type PaintFinishId = "matte" | "gloss";
-export type BacksplashKind = "same" | "subway" | "glass";
+/** "panel": a stone or wood panel of its own (`surface`). */
+export type BacksplashKind = "same" | "subway" | "glass" | "panel";
+/** Island worktop: standard 3 cm, or a thick slab (8 cm). */
+export type IslandTopId = "standard" | "thick";
 export type FridgeId = "steel" | "integrated" | "none";
 export type FridgePosition = "start" | "end";
 export type SeatingId = "wood" | "metal" | "none";
@@ -57,6 +66,10 @@ export interface KitchenState {
   wallPaint: string;
   /** id from `config.floors` */
   floor: string;
+  /** id from `config.islandTops`; missing = standard. */
+  islandTop?: IslandTopId;
+  /** id from `config.shelfColors` for open shelves; missing = the cabinet colour. */
+  shelf?: string;
   /** Cabinets the visitor has edited, per run (see RunCabinets). */
   cabinets?: Partial<Record<RunKey, RunCabinets>>;
 }
@@ -82,7 +95,14 @@ export interface WoodParams {
 }
 
 export type CabinetColor =
-  | (Option & { kind: "paint"; color: string })
+  | (Option & {
+      kind: "paint";
+      color: string;
+      /** A finish that belongs to the colour (e.g. "White gloss"): the matte/gloss choice does not apply to it. */
+      finish?: PaintFinishId;
+      /** Metallic sheen (anodised aluminium, champagne). */
+      metallic?: boolean;
+    })
   | (Option & { kind: "wood"; color: string; wood: WoodParams });
 
 export interface ColorGroup {
@@ -108,6 +128,8 @@ export interface WorktopOption extends Option {
 
 export interface BacksplashOption extends Option {
   kind: BacksplashKind;
+  /** For kind "panel": the material, described like a worktop. */
+  surface?: Omit<WorktopOption, "id" | "label">;
 }
 
 export interface HandleColorOption extends Option {
@@ -143,6 +165,9 @@ export interface KitchenPreset {
   state: Partial<KitchenState>;
 }
 
+/** Colour for open shelves (wood or paint), chosen apart from the cabinets. */
+export type ShelfColor = CabinetColor;
+
 /** Real cabinet proportions, in centimetres. */
 export interface Dimensions {
   baseHeight: number;
@@ -165,6 +190,11 @@ export interface ConfiguratorText {
   island: string;
   islandHint: string;
   islandNoSpace: string;
+  /** Island worktop thickness (only with `config.islandTops`). */
+  islandTop: string;
+  /** Colour of open shelves (only with `config.shelfColors`). */
+  shelfColor: string;
+  shelfSame: string;
   colorTargets: { all: string; upper: string; lower: string; island: string };
   colorTargetsFull: { upper: string; lower: string; island: string };
   colorTargetsLegend: string;
@@ -232,6 +262,7 @@ export interface ConfiguratorText {
     upper: string;
     lower: string;
     islandColor: string;
+    shelves: string;
     worktop: string;
     backsplash: string;
     handles: string;
@@ -331,6 +362,7 @@ export interface ConfiguratorText {
       microwave: string;
       pantry: string;
       tower: string;
+      tallGlass: string;
       fridge: string;
       glassTitle: string;
       appliances: string;
@@ -353,14 +385,16 @@ export interface ConfiguratorText {
 export type RunKey = "main" | "side" | "side2" | "island";
 export type BaseKind = "door" | "door2" | "drawer2" | "drawer3" | "drawer4" | "open" | "sink" | "appliance";
 export type WallKind = "door" | "door2" | "glass" | "open" | "lift" | "appliance";
-export type TallKind = "pantry" | "ovenTower";
+/** "glass": tall display cabinet with framed glass doors (shelves and light inside). */
+export type TallKind = "pantry" | "ovenTower" | "glass";
 /** Appliances that go in a base "appliance space". */
 export type BaseApplianceId = "oven" | "cooker" | "dishwasher" | "microwave";
 export type HobId = "gas60" | "gas90" | "induction60" | "induction90";
 export type HoodId = "chimney60" | "chimney90" | "hidden" | "island";
 export type PlannerFridgeId = "integrated" | "freestanding";
-export type GlassType = "clear" | "frosted" | "fluted" | "smoked";
-export type FrameId = "black" | "bronze" | "gold";
+/** "decorative": frosted glass with a clear ornamental pattern. */
+export type GlassType = "clear" | "frosted" | "fluted" | "smoked" | "decorative";
+export type FrameId = "black" | "bronze" | "gold" | "silver" | "champagne";
 export type SinkSize = "single60" | "single80" | "double100" | "double120";
 export type SinkMaterial = "steel" | "granite";
 export type TapId = "chrome" | "black" | "gold";
@@ -450,6 +484,10 @@ export interface KitchenConfiguratorConfig {
   tableShapes: Option<TableShapeId>[];
   wallPaints: WallPaintOption[];
   floors: FloorOption[];
+  /** Island worktop choices; missing = no choice (standard). */
+  islandTops?: Option<IslandTopId>[];
+  /** Open-shelf colours; missing = open shelves take the cabinet colour. */
+  shelfColors?: ShelfColor[];
   presets: KitchenPreset[];
   defaultState: KitchenState;
   /** Design shown in small previews (e.g. the home-page hero). */
@@ -490,6 +528,16 @@ export interface PlannerStyle {
   sink?: { material?: SinkMaterial; tap?: TapId };
   /** What the tall cabinet holds, where the layout has one. */
   tall?: TallKind;
+  /** Glass of a tall "glass" cabinet. */
+  tallGlass?: GlassSpec;
+  /** Open shelves instead of doors on wall cabinets: at each free (exposed) end of a run. */
+  openUppers?: "exposed";
+}
+
+/** A layout with its wall lengths (cm), for kitchens that set the shape too. */
+export interface KitchenShape {
+  layout: LayoutId;
+  walls: [number, number, number];
 }
 
 /** A finished kitchen the visitor can start from (photo + closest design). */
@@ -497,8 +545,10 @@ export interface StartKitchen {
   id: string;
   title: string;
   thumb: { src: string; srcSet?: string };
-  /** Options to apply; layout and wall lengths are kept. */
+  /** Options to apply; layout and wall lengths are kept unless `shape` is given. */
   state: Partial<KitchenState>;
+  /** Layout and wall lengths to switch to (optional). */
+  shape?: KitchenShape;
   /** Cabinet options (glass, hood, sink, tall cabinet). */
   planner?: PlannerStyle;
 }

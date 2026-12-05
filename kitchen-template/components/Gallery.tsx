@@ -203,7 +203,12 @@ export function Gallery({ photos, dir, labels }: Props) {
             <div className="px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] text-center">
               {current.title && <p className="font-display text-lg font-bold text-white">{current.title}</p>}
               {current.startHref && (
-                <a href={current.startHref} className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-md bg-accent px-4 text-sm font-bold text-white hover:bg-accent-hover">
+                <a
+                  href={current.startHref}
+                  onClick={() => {
+                    if (current.startHref?.startsWith("#")) close();
+                  }}
+                  className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-md bg-accent px-4 text-sm font-bold text-white hover:bg-accent-hover">
                   {labels.startFrom}
                   <ArrowRight className="size-4 rtl:rotate-180" aria-hidden="true" />
                 </a>

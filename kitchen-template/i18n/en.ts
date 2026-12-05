@@ -73,6 +73,25 @@ export const en = {
 
   services: { title: "Services" },
 
+  /** "kitchens" home section: cards that load a kitchen in the designer. */
+  kitchens: {
+    title: "Start from one of our kitchens",
+    hint: "Tap a kitchen to open it in the designer below.",
+    open: "Open in the designer",
+  },
+
+  /** "showrooms" home section. */
+  showrooms: {
+    title: "Our showrooms",
+    hours: "Opening hours",
+    email: "Email",
+    whatsapp: "WhatsApp",
+    map: "Open in Maps",
+  },
+
+  /** Header link to the company's own website (brand.mainSite). */
+  mainSite: "Main website",
+
   contact: {
     title: "Visit us",
     address: "Address",
@@ -101,6 +120,9 @@ export const en = {
     island: "Centre island",
     islandHint: "An island in front of the kitchen",
     islandNoSpace: "Not enough room for an island with these walls.",
+    islandTop: "Island worktop",
+    shelfColor: "Open shelves",
+    shelfSame: "Like the cabinets",
     colorTargets: { all: "All", upper: "Upper", lower: "Lower", island: "Island" },
     colorTargetsFull: { upper: "Upper cabinets", lower: "Lower cabinets", island: "Island" },
     colorTargetsLegend: "Cabinet colour",
@@ -165,6 +187,7 @@ export const en = {
       upper: "upper",
       lower: "lower",
       islandColor: "island",
+      shelves: "Open shelves",
       worktop: "Worktop",
       backsplash: "Backsplash",
       handles: "Handles",
@@ -264,6 +287,7 @@ export const en = {
         microwave: "microwave",
         pantry: "pantry",
         tower: "oven + microwave",
+        tallGlass: "tall glass cabinet",
         fridge: "Fridge",
         glassTitle: "Glass cabinets",
         appliances: "Appliances",

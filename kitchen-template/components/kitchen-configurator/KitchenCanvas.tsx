@@ -205,7 +205,7 @@ function Scene({
     [
       state.layout, w0, w1, w2, state.island, state.door, state.handle, state.fridge, state.fridgePosition,
       state.led === "none", state.spots, state.pendant === "none", state.seating, state.table, state.plants, state.props,
-      state.cabinets, dims, simple, shownOpen,
+      state.cabinets, state.islandTop, !!state.shelf, dims, simple, shownOpen,
     ],
   );
   useEffect(() => {
@@ -231,6 +231,9 @@ function Scene({
   const wallPaint = config.wallPaints.find((w) => w.id === state.wallPaint)?.color ?? "#EEEBE5";
   const wall = useMemo(() => wallMaterial(wallPaint), [wallPaint]);
   const statics = useMemo(() => staticMaterials(), []);
+  // Open shelves in a colour of their own (only when the catalogue offers shelf colours).
+  const shelfOpt = state.shelf ? config.shelfColors?.find((c) => c.id === state.shelf) : undefined;
+  const shelf = useMemo(() => (shelfOpt ? cabinetMaterials(shelfOpt, paint).front : null), [shelfOpt, paint]);
 
   useEffect(() => () => disposeLater([upper.front, upper.carcass]), [upper]);
   useEffect(() => () => disposeLater([lower.front, lower.carcass]), [lower]);
@@ -240,6 +243,7 @@ function Scene({
   useEffect(() => () => disposeLater(Object.values(leds)), [leds]);
   useEffect(() => () => disposeLater([wall]), [wall]);
   useEffect(() => () => disposeLater(Object.values(statics)), [statics]);
+  useEffect(() => () => disposeLater([shelf]), [shelf]);
 
   const materials: Record<MatKey, Material> = {
     frontUpper: upper.front,
@@ -253,6 +257,7 @@ function Scene({
     ...leds,
     wall,
     ...statics,
+    shelf: shelf ?? lower.carcass,
   };
 
   // Furniture bounds in metres, keyed by value so a colour change never moves the camera.
@@ -905,7 +910,7 @@ function Rig({ controlsRef, cancelRef, points, pointsKey, layout, preview, reduc
 
 const PICK_GEOMETRY = new BoxGeometry(1, 1, 1);
 /** Light, glass and room surfaces that should not cast shadows. */
-const NO_SHADOW = new Set<string>(["led", "ledWash", "wall", "ceiling", "sky", "frame", "glassClear", "glassFrosted", "glassFluted", "glassSmoked", "cabLed", "cabGlow"]);
+const NO_SHADOW = new Set<string>(["led", "ledWash", "wall", "ceiling", "sky", "frame", "glassClear", "glassFrosted", "glassFluted", "glassSmoked", "glassDecor", "cabLed", "cabGlow"]);
 /** Tap targets are raycast but never drawn. */
 const PICK_MATERIAL = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 

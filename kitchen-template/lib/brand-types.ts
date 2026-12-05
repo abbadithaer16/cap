@@ -1,10 +1,68 @@
-import type { KitchenState, PlannerStyle } from "@/components/kitchen-configurator/types";
+import type {
+  KitchenConfiguratorConfig,
+  KitchenShape,
+  KitchenState,
+  PlannerStyle,
+} from "@/components/kitchen-configurator/types";
+import type { Dictionary } from "@/i18n/en";
 
 /** The two site languages. English is LTR, Arabic is RTL. */
 export type Lang = "en" | "ar";
 
 /** A text in both languages. */
 export type Localized = Record<Lang, string>;
+
+/** A configurator type with every `label` / `hint` in both languages. */
+export type Bilingual<T> = T extends readonly (infer U)[]
+  ? Bilingual<U>[]
+  : T extends object
+    ? { [K in keyof T]: K extends "label" | "hint" ? Localized : Bilingual<T[K]> }
+    : T;
+
+type DeepPartial<T> = T extends readonly unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+
+/** Sections of the home page, in the order given by `home`. */
+export type HomeSection =
+  | "hero"
+  | "partners"
+  | "projects"
+  | "services"
+  | "process"
+  | "location"
+  /** "Start from one of our kitchens" as cards; tapping one loads it in the planner below. */
+  | "kitchens"
+  /** The 3D designer itself, on the home page. */
+  | "planner"
+  /** Showrooms (from `showrooms`), opening hours, WhatsApp and email. */
+  | "showrooms";
+
+/**
+ * The 3D designer's choices that a brand can replace with its own lists
+ * (labels in both languages). Anything left out uses kitchen.catalog.ts.
+ * Option ids must be ones the designer can draw (see the configurator types).
+ */
+export type BrandCatalog = Partial<
+  Bilingual<
+    Pick<
+      KitchenConfiguratorConfig,
+      | "doorStyles"
+      | "colorGroups"
+      | "paintFinishes"
+      | "worktops"
+      | "backsplashes"
+      | "handleTypes"
+      | "handleColors"
+      | "islandTops"
+      | "shelfColors"
+      | "presets"
+    >
+  >
+> & {
+  /** First design in the configurator (merged over the shared default). */
+  defaultState?: Partial<KitchenState>;
+  /** Design of small previews. */
+  previewState?: Partial<KitchenState>;
+};
 
 /** Shape of `brand.config.ts`. Paths start with "/" and point inside `public/`. */
 export interface BrandConfig {
@@ -49,7 +107,7 @@ export interface BrandConfig {
   /** Google rating badge. Use real figures only. */
   rating?: { score: string; count: number; url: string };
   /** "Services": one line each, with a line icon. Empty or missing = section hidden. */
-  services?: { icon: ServiceIcon; title: Localized; text: Localized }[];
+  services?: { icon: ServiceIcon; title: Localized; text?: Localized }[];
   /** "Brands we work with", shown as text. Empty or missing = strip hidden. */
   partners?: string[];
   /** Link-preview image (1200 x 630) inside `public/`. */
@@ -57,8 +115,12 @@ export interface BrandConfig {
   /**
    * Cabinet planner: options to hide for this brand, as "<group>.<id>" keys
    * from catalog.ts, e.g. ["glass.smoked", "accessory.bin", "width.45"].
+   * `show` turns on the opt-in options (marked `optIn` in catalog.ts),
+   * e.g. ["glass.decorative", "frame.silver", "tall.glass"].
    */
-  planner?: { hide?: string[] };
+  planner?: { hide?: string[]; show?: string[] };
+  /** The 3D designer's colours, doors, handles… for this brand (see BrandCatalog). */
+  catalog?: BrandCatalog;
   city: Localized;
   /** Street and area, without the city. */
   address: Localized;
@@ -76,6 +138,34 @@ export interface BrandConfig {
   defaultLanguage: Lang;
   /** Demo build: "Demo version for …" footer and <meta name="robots" content="noindex, nofollow">. */
   demo: boolean;
+  /** Robots tag of a demo build: "noindex, nofollow" (default) or just "noindex". */
+  demoRobots?: "noindex" | "noindex, nofollow";
+  /** Shown under the logo in the hero, e.g. "Since 1982". */
+  since?: Localized;
+  /** The company's own website, linked from the header. */
+  mainSite?: string;
+  email?: string;
+  /** Opening hours as written on the page. */
+  hours?: Localized;
+  /** Showrooms for the "showrooms" section. `mapsUrl` defaults to a Google Maps search for the address. */
+  showrooms?: { name: Localized; address: Localized; mapsUrl?: string }[];
+  /** Home page sections, top to bottom. Default: hero, partners, projects, services, process, location. */
+  home?: HomeSection[];
+  /**
+   * Hero: "preview" (default) shows the tagline, two buttons, the rating and
+   * a live 3D preview; "logo" shows the logo, `since`, the title and one button.
+   */
+  hero?: "preview" | "logo";
+  /** Header: nav links and WhatsApp button (both default true). */
+  header?: { nav?: boolean; whatsapp?: boolean };
+  /** Frames around the service icons: the accent colour (default) or a neutral grey. */
+  iconFrames?: "accent" | "neutral";
+  /** Footer background (default "light"). */
+  footer?: "light" | "dark";
+  /** Interface text to replace for this brand, by language (any key of i18n/en.ts). */
+  copy?: { en?: DeepPartial<Dictionary>; ar?: DeepPartial<Dictionary> };
+  /** Captions for gallery photos, by file name (otherwise the kitchen title, if one uses the photo). */
+  galleryCaptions?: Record<string, Localized>;
   /**
    * Final address of the site, e.g. "https://example.com". Optional: only
    * needed for link previews (Open Graph image) and canonical URLs.
@@ -89,10 +179,30 @@ export interface BrandKitchen {
   /** Photo inside `public/` (usually in the gallery folder). */
   photo: string;
   title: Localized;
+  /** One line about the kitchen, on the "kitchens" cards. */
+  blurb?: Localized;
   design: Omit<Partial<KitchenState>, "layout" | "walls">;
+  /** Layout and wall lengths to switch to. Without it, the visitor's layout and walls stay. */
+  shape?: KitchenShape;
   /** Cabinet options from catalog.ts: glass uppers, hood, sink material and tap, tall cabinet. */
   planner?: PlannerStyle;
 }
 
 /** Line icons available for services (see components/Services.tsx). */
-export type ServiceIcon = "kitchen" | "wardrobe" | "vanity" | "living" | "appliance" | "design";
+export type ServiceIcon =
+  | "kitchen"
+  | "wardrobe"
+  | "vanity"
+  | "living"
+  | "appliance"
+  | "design"
+  | "laundry"
+  | "entrance"
+  | "window"
+  | "door"
+  | "facade"
+  | "skylight"
+  | "shutter"
+  | "ironwork"
+  | "accessories"
+  | "airConditioning";

@@ -9,15 +9,24 @@ import { AdditiveBlending, Color, DoubleSide, MeshBasicMaterial, MeshPhysicalMat
 import type { Material } from "three";
 
 import type { MatKey } from "./plan";
-import { brushedTexture, flutedTexture, graniteSinkTexture, rampTexture, subwayTexture, woodTexture, worktopTexture } from "./textures";
+import { brushedTexture, decorGlassAlpha, flutedTexture, graniteSinkTexture, rampTexture, subwayTexture, woodTexture, worktopTexture } from "./textures";
 import type { BacksplashOption, CabinetColor, HandleColorOption, PaintFinishId, WorktopOption } from "./types";
 
 type Group<K extends MatKey> = Record<K, Material>;
 
-/** Painted fronts: matte, or high gloss with a clear coat. Wood stays satin. */
+/**
+ * Painted fronts: matte, or high gloss with a clear coat (a colour can fix
+ * its own finish), optionally metallic. Wood stays satin.
+ */
 function frontMaterial(c: CabinetColor, paint: PaintFinishId) {
   if (c.kind === "wood") return new MeshStandardMaterial({ map: woodTexture(c.wood), roughness: 0.55 });
-  if (paint === "gloss") {
+  const finish = c.finish ?? paint;
+  if (c.metallic) {
+    return finish === "gloss"
+      ? new MeshPhysicalMaterial({ color: c.color, metalness: 0.55, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.05 })
+      : new MeshStandardMaterial({ color: c.color, metalness: 0.6, roughness: 0.36 });
+  }
+  if (finish === "gloss") {
     return new MeshPhysicalMaterial({ color: c.color, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.05 });
   }
   return new MeshStandardMaterial({ color: c.color, roughness: 0.66 });
@@ -42,6 +51,10 @@ export function surfaceMaterials(worktop: WorktopOption, backsplash: BacksplashO
   let splash: Material;
   if (backsplash.kind === "subway") {
     splash = new MeshStandardMaterial({ map: subwayTexture(), roughness: 0.16 });
+  } else if (backsplash.kind === "panel" && backsplash.surface) {
+    // A stone or wood panel of its own.
+    const surface = { id: `splash-${backsplash.id}`, label: backsplash.label, ...backsplash.surface };
+    splash = new MeshStandardMaterial({ map: worktopTexture(surface), roughness: surface.roughness ?? 0.3 });
   } else if (backsplash.kind === "glass") {
     // Back-painted glass in the lower cabinet colour.
     splash = new MeshPhysicalMaterial({ color: lower.color, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02 });
@@ -79,8 +92,8 @@ export function wallMaterial(color: string) {
 
 type StaticKey =
   | "gola" | "steel" | "glass" | "basin" | "ceiling" | "frame" | "sky"
-  | "glassClear" | "glassFrosted" | "glassFluted" | "glassSmoked"
-  | "frameBlack" | "frameBronze" | "frameGold" | "cabLed" | "cabGlow"
+  | "glassClear" | "glassFrosted" | "glassFluted" | "glassSmoked" | "glassDecor"
+  | "frameBlack" | "frameBronze" | "frameGold" | "frameSilver" | "frameChampagne" | "cabLed" | "cabGlow"
   | "granite" | "graniteBowl" | "tapChrome" | "tapBlack" | "tapGold";
 
 /** Cabinet glass: light, see-through panes (no extra render pass, so phones stay smooth). */
@@ -95,9 +108,21 @@ export function staticMaterials(): Group<StaticKey> {
     glassFrosted: cabinetGlass("#f1f3f3", 0.72, 0.85),
     glassFluted: cabinetGlass("#ffffff", 0.62, 0.3, flutedTexture()),
     glassSmoked: cabinetGlass("#3a3530", 0.6, 0.06),
+    // Clear glass with a frosted ornament (the pattern is in the alpha map).
+    glassDecor: new MeshStandardMaterial({
+      color: "#f2f4f4",
+      alphaMap: decorGlassAlpha(),
+      transparent: true,
+      opacity: 0.95,
+      roughness: 0.45,
+      metalness: 0.1,
+      depthWrite: false,
+    }),
     frameBlack: new MeshStandardMaterial({ color: "#1c1c1c", metalness: 0.6, roughness: 0.4 }),
     frameBronze: new MeshStandardMaterial({ color: "#8c6a43", metalness: 0.85, roughness: 0.35 }),
     frameGold: new MeshStandardMaterial({ color: "#c9a55c", metalness: 1, roughness: 0.28 }),
+    frameSilver: new MeshStandardMaterial({ color: "#c3c7cb", metalness: 1, roughness: 0.3 }),
+    frameChampagne: new MeshStandardMaterial({ color: "#c8b58f", metalness: 1, roughness: 0.32 }),
     cabLed: new MeshBasicMaterial({ color: "#ffd9a8", toneMapped: false }),
     // Black granite composite sink: fine light speckle on near-black.
     granite: new MeshStandardMaterial({ map: graniteSinkTexture(), roughness: 0.55 }),
