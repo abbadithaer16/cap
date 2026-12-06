@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronUp, Download, LoaderCircle, Moon, RotateCcw, Sparkles, Sun, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Download, ImageIcon, LoaderCircle, Moon, RotateCcw, Sparkles, Sun, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -27,7 +27,7 @@ import { buildMessage, makeReference, summarize, whatsappUrl } from "./message";
 import { composeSnapshot, downloadBlob } from "./snapshot";
 import { STEP_KEYS, StepContent } from "./Steps";
 import type { TargetChoice } from "./Steps";
-import type { BrandInfo, Dimensions, KitchenConfiguratorConfig, KitchenState, StartKitchen, Unit, WhatsAppTarget } from "./types";
+import type { BrandInfo, Dimensions, KitchenConfiguratorConfig, KitchenState, SendImageText, StartKitchen, Unit, WhatsAppTarget } from "./types";
 
 const KitchenCanvas = dynamic(() => import("./KitchenCanvas"), { ssr: false, loading: () => null });
 
@@ -49,7 +49,12 @@ export interface KitchenConfiguratorProps {
   kitchenStrip?: boolean;
   /** Heading level of the configurator title (h2 when the page already has an h1). Default "h1". */
   titleTag?: "h1" | "h2";
+  /** Send window in two steps: the message, then the picture of the design (see SendImageText). */
+  sendImage?: SendImageText;
 }
+
+/** The design picture for the send window: ready to share (or to save where files can't be shared). */
+type Shot = { state: "busy" } | { state: "none" } | { state: "ready"; file: File; share: boolean };
 
 type Support = "checking" | "ok" | "none";
 type Quality = "high" | "low";
@@ -87,6 +92,7 @@ export function KitchenConfigurator({
   className = "",
   kitchenStrip = true,
   titleTag: Title = "h1",
+  sendImage,
 }: KitchenConfiguratorProps) {
   const text = config.text;
   const dims = useMemo(() => resolveDimensions(config), [config]);
@@ -114,6 +120,11 @@ export function KitchenConfigurator({
   const [sendName, setSendName] = useState("");
   const [sendArea, setSendArea] = useState("");
   const [sendVisit, setSendVisit] = useState(false);
+  // Two-step send (sendImage): message sent, picture ready, picture shared.
+  const [sentText, setSentText] = useState(false);
+  const [shot, setShot] = useState<Shot>({ state: "busy" });
+  const [shared, setShared] = useState(false);
+  const shotRun = useRef(0);
   // Cabinet planner: selected cabinet ("run|zone|id"), error message, undo history.
   const [selected, setSelected] = useState<string | null>(null);
   /** Selected cabinet shown open in 3D (doors / drawers out). */
@@ -312,8 +323,10 @@ export function KitchenConfigurator({
     buildMessage(effective, config, text, whatsapp, dims, { ref: reference, name: sendName, area: sendArea, visit: sendVisit }),
   );
   const openSend = () => {
-    setReference(makeReference(whatsapp.refPrefix));
+    const ref = makeReference(whatsapp.refPrefix);
+    setReference(ref);
     sendRef.current?.showModal();
+    if (sendImage) void prepareShot(ref);
   };
   const closeSend = () => sendRef.current?.close();
   const sd = text.sendDialog;
@@ -326,23 +339,29 @@ export function KitchenConfigurator({
     return () => clearTimeout(t);
   }, [toast]);
 
-  const download = async () => {
+  /** The current 3D view with the brand and the chosen options underneath, as a PNG. */
+  const makeImage = async (title: string) => {
     const view = handleRef.current?.snapshot();
     const root = rootRef.current;
-    if (!view || !root || busy) return;
+    if (!view || !root) return null;
+    const css = getComputedStyle(root);
+    const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+    return composeSnapshot(view, brand, title, summary, {
+      dir,
+      displayFont: v("--font-display", "sans-serif"),
+      bodyFont: v("--font-sans", "sans-serif"),
+      background: v("--brand-light", "#ffffff"),
+      ink: v("--brand-ink", "#141414"),
+      accent: v("--brand-accent", "#141414"),
+      separator: text.separator,
+    });
+  };
+
+  const download = async () => {
+    if (busy || !handleRef.current || !rootRef.current) return;
     setBusy(true);
     try {
-      const css = getComputedStyle(root);
-      const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
-      const blob = await composeSnapshot(view, brand, text.snapshotTitle, summary, {
-        dir,
-        displayFont: v("--font-display", "sans-serif"),
-        bodyFont: v("--font-sans", "sans-serif"),
-        background: v("--brand-light", "#ffffff"),
-        ink: v("--brand-ink", "#141414"),
-        accent: v("--brand-accent", "#141414"),
-        separator: text.separator,
-      });
+      const blob = await makeImage(text.snapshotTitle);
       if (blob) {
         downloadBlob(blob, "kitchen-design.png");
         setToast(text.downloaded);
@@ -350,6 +369,46 @@ export function KitchenConfigurator({
     } finally {
       setBusy(false);
     }
+  };
+
+  // The picture is made when the send window opens: phones share a file
+  // only straight from a tap, with nothing to wait for in between.
+  const prepareShot = async (ref: string) => {
+    const run = ++shotRun.current;
+    setSentText(false);
+    setShared(false);
+    if (support !== "ok") {
+      setShot({ state: "none" });
+      return;
+    }
+    setShot({ state: "busy" });
+    let next: Shot = { state: "none" };
+    try {
+      const blob = await makeImage(`${text.snapshotTitle} · ${ref}`);
+      if (blob) {
+        const file = new File([blob], `kitchen-design-${ref}.png`, { type: "image/png" });
+        const share = typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
+        next = { state: "ready", file, share };
+      }
+    } catch {
+      // No picture: the window falls back to the message alone.
+    }
+    if (run === shotRun.current) setShot(next);
+  };
+
+  const shareShot = async () => {
+    if (shot.state !== "ready") return;
+    if (shot.share) {
+      try {
+        await navigator.share({ files: [shot.file] });
+        setShared(true);
+        return;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+      }
+    }
+    downloadBlob(shot.file, shot.file.name);
+    setShared(true);
   };
 
   const stepKey = STEP_KEYS[step];
@@ -655,7 +714,7 @@ export function KitchenConfigurator({
             {text.send}
           </button>
           {/* Phones: the toast after downloading says the same, and the options need the room. */}
-          {support === "ok" && <p className="mt-2 hidden text-xs leading-relaxed text-muted lg:block">{text.attachHint}</p>}
+          {support === "ok" && !sendImage && <p className="mt-2 hidden text-xs leading-relaxed text-muted lg:block">{text.attachHint}</p>}
         </div>
       </section>
 
@@ -709,21 +768,103 @@ export function KitchenConfigurator({
               {sd.visit}
             </label>
           </div>
-          <a
-            href={waHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => setTimeout(closeSend, 0)}
-            className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-accent px-3 text-[15px] font-bold text-white transition-colors hover:bg-accent-hover"
-          >
-            <WhatsAppGlyph className="size-5 shrink-0" />
-            {sd.submit}
-          </a>
+          {sendImage && shot.state !== "none" ? (
+            <SendSteps
+              text={sendImage}
+              waHref={waHref}
+              submit={sd.submit}
+              sentText={sentText}
+              onSentText={() => setSentText(true)}
+              shot={shot}
+              shared={shared}
+              onShare={shareShot}
+            />
+          ) : (
+            <a
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setTimeout(closeSend, 0)}
+              className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-accent px-3 text-[15px] font-bold text-white transition-colors hover:bg-accent-hover"
+            >
+              <WhatsAppGlyph className="size-5 shrink-0" />
+              {sd.submit}
+            </a>
+          )}
           <button type="button" onClick={closeSend} className="mt-2 flex min-h-11 w-full items-center justify-center rounded-md text-sm font-bold text-muted hover:text-ink">
-            {sd.cancel}
+            {sendImage && sentText ? sendImage.done : sd.cancel}
           </button>
         </div>
       </dialog>
     </div>
+  );
+}
+
+const sendButton = "mt-2 flex min-h-12 w-full items-center justify-center gap-2 rounded-md px-3 text-center text-[15px] font-bold transition-colors";
+const sendMain = "bg-accent text-white hover:bg-accent-hover";
+const sendOther = "border border-accent text-ink hover:bg-accent/15";
+
+/** Number of a send step, or a tick once it is done. */
+function StepMark({ n, done }: { n: number; done: boolean }) {
+  return (
+    <span
+      className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold tabular-nums ${done ? "bg-accent text-white" : "border border-line text-muted"}`}
+      aria-hidden="true"
+    >
+      {done ? <Check className="size-3.5" strokeWidth={3} /> : n}
+    </span>
+  );
+}
+
+/**
+ * Send window in two steps: 1. the message (a WhatsApp link: text only),
+ * 2. the picture of the design, through the share menu, where the chat just
+ * opened in step 1 comes first, or as a download to attach.
+ */
+function SendSteps({
+  text,
+  waHref,
+  submit,
+  sentText,
+  onSentText,
+  shot,
+  shared,
+  onShare,
+}: {
+  text: SendImageText;
+  waHref: string;
+  submit: string;
+  sentText: boolean;
+  onSentText: () => void;
+  shot: Shot;
+  shared: boolean;
+  onShare: () => void;
+}) {
+  const ready = shot.state === "ready";
+  const share = ready && shot.share;
+  return (
+    <ol className="mt-5 space-y-4">
+      <li>
+        <p className="flex items-center gap-2 text-sm font-bold">
+          <StepMark n={1} done={sentText} />
+          {text.textStep}
+        </p>
+        <a href={waHref} target="_blank" rel="noopener noreferrer" onClick={onSentText} className={`${sendButton} ${sentText ? sendOther : sendMain}`}>
+          <WhatsAppGlyph className="size-5 shrink-0" />
+          {submit}
+        </a>
+      </li>
+      <li>
+        <p className="flex items-center gap-2 text-sm font-bold">
+          <StepMark n={2} done={shared} />
+          {text.imageStep}
+        </p>
+        <button type="button" onClick={onShare} disabled={!ready} aria-busy={!ready} className={`${sendButton} ${sentText && !shared ? sendMain : sendOther} disabled:opacity-60`}>
+          {ready ? <ImageIcon className="size-5 shrink-0" aria-hidden="true" /> : <LoaderCircle className="size-5 shrink-0 animate-spin" aria-hidden="true" />}
+          {ready ? (share ? text.share : text.save) : text.preparing}
+        </button>
+        <p className="mt-1.5 text-xs leading-relaxed text-muted">{ready && !share ? text.saveHint : text.shareHint}</p>
+      </li>
+    </ol>
   );
 }

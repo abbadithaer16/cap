@@ -98,6 +98,11 @@ Options a brand can add on top of the ones above (all optional, see
 - `kitchens[].morePhotos`: other gallery photos of the same kitchen (they get
   its title and start link); `galleryColumns`: most gallery columns on large
   screens (default 5).
+- `whatsapp.sendImage`: the send window in two steps, the message and then
+  the picture of the design (3D view with the options and the reference
+  number). A WhatsApp link carries text only, so the picture goes through the
+  phone's share menu (the chat just opened comes first), or is saved to attach
+  where a device can't share files.
 
 ## Where things are
 

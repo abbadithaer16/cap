@@ -111,6 +111,18 @@ export const en = {
     snapchat: "Snapchat",
   },
 
+  /** Send window, picture step (brands with whatsapp.sendImage). {brand} is filled in. */
+  sendImage: {
+    textStep: "Send the request",
+    imageStep: "Send a picture of your kitchen",
+    share: "Send the kitchen picture",
+    save: "Save the kitchen picture",
+    shareHint: "After the message, tap here and pick the {brand} chat, so they get a picture of your kitchen.",
+    saveHint: "Save the picture and attach it in the same WhatsApp chat.",
+    preparing: "Preparing the picture…",
+    done: "Done",
+  },
+
   notFound: {
     title: "Page not found",
     text: "The link may have changed. Go back home or design your kitchen.",

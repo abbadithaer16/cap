@@ -524,6 +524,26 @@ export interface WhatsAppTarget {
   refPrefix?: string;
 }
 
+/**
+ * Send window, second step: the picture of the design, shared through the
+ * phone's share menu (or saved where files can't be shared), because a
+ * WhatsApp link carries text only.
+ */
+export interface SendImageText {
+  /** Step labels: the message, then the picture. */
+  textStep: string;
+  imageStep: string;
+  /** Button: share the picture / save it (no file sharing on this device). */
+  share: string;
+  save: string;
+  /** Under the button, for share / save. */
+  shareHint: string;
+  saveHint: string;
+  preparing: string;
+  /** Closes the window once the message is sent. */
+  done: string;
+}
+
 export interface BrandInfo {
   name: string;
   /** Logo for light backgrounds, drawn on the strip of the downloaded image (optional). */

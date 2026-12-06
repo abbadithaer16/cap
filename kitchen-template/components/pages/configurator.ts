@@ -36,6 +36,7 @@ export function configuratorProps(lang: Lang): KitchenConfiguratorProps {
     dir: dirOf(lang),
     kitchens: startKitchens(lang),
     footnote: brand.demo ? fill(d.footer.demo, { brand: brand.name[lang] }) : undefined,
+    ...(brand.whatsapp.sendImage ? { sendImage: { ...d.sendImage, shareHint: fill(d.sendImage.shareHint, { brand: brand.name[lang] }) } } : {}),
   };
 }
 

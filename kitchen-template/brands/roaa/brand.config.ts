@@ -44,6 +44,7 @@ const brand = {
       ar: "السلام عليكم مطابخ رؤا، أبغى أستفسر عن مطبخ.",
     },
     refPrefix: "RK",
+    sendImage: true,
   },
   // The numbers on their banner.
   phone: "0531964536",

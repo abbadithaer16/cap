@@ -115,6 +115,11 @@ export interface BrandConfig {
     message: Localized;
     /** Letters before the random reference number of a sent design, e.g. "AK" -> AK-4821. */
     refPrefix?: string;
+    /**
+     * Send window in two steps: the message, then the picture of the design
+     * (the phone's share menu, or a download where files can't be shared).
+     */
+    sendImage?: boolean;
   };
   /** Phone number as written on the page, e.g. "+968 9786 5811" (the call link uses its digits). */
   phone?: string;
