@@ -517,7 +517,7 @@ const brand = {
   defaultLanguage: "ar",
   demo: true,
   demoRobots: "noindex",
-  siteUrl: "",
+  siteUrl: "https://roaa-kitchens.pages.dev",
 } satisfies BrandConfig;
 
 export default brand as BrandConfig;
