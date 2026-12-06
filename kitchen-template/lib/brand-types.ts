@@ -185,6 +185,8 @@ export interface BrandConfig {
   accentLines?: boolean;
   /** "Start from this kitchen" under gallery photos: a text link (default) or a small outlined button. */
   galleryStart?: "link" | "button";
+  /** Most gallery columns on large screens (default 5). */
+  galleryColumns?: number;
   /** Header: nav links and WhatsApp button (both default true). */
   header?: { nav?: boolean; whatsapp?: boolean };
   /** Frames around the service icons: the accent colour (default) or a neutral grey. */
@@ -207,6 +209,8 @@ export interface BrandKitchen {
   id: string;
   /** Photo inside `public/` (usually in the gallery folder). */
   photo: string;
+  /** Other gallery photos of the same kitchen: they get its title and start link too. */
+  morePhotos?: string[];
   title: Localized;
   /** One line about the kitchen, on the "kitchens" cards. */
   blurb?: Localized;

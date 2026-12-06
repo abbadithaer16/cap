@@ -18,7 +18,7 @@ import type { Lang } from "@/lib/site";
 export function Projects({ lang }: { lang: Lang }) {
   const d = dictionary(lang).projects;
   const photos = folderPictures(brand.gallery).map((p, i) => {
-    const kitchen = brand.kitchens?.find((k) => k.photo === p.original);
+    const kitchen = brand.kitchens?.find((k) => k.photo === p.original || k.morePhotos?.includes(p.original));
     const caption = brand.galleryCaptions?.[p.original.split("/").pop() ?? ""];
     const title = caption ? caption[lang] : kitchen?.title[lang];
     return {
@@ -49,6 +49,7 @@ export function Projects({ lang }: { lang: Lang }) {
             dir={dirOf(lang)}
             labels={{ enlarge: d.enlarge, startFrom: d.startFrom, gallery: d.gallery, close: d.close, previous: d.previous, next: d.next }}
             {...(brand.galleryStart ? { startStyle: brand.galleryStart } : {})}
+            {...(brand.galleryColumns ? { columns: brand.galleryColumns } : {})}
           />
         ) : (
           <ul className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-5">

@@ -22,13 +22,15 @@ interface Props {
   labels: { enlarge: string; startFrom: string; gallery: string; close: string; previous: string; next: string };
   /** "Start from this kitchen" under each photo: a text link (default) or a small outlined button. */
   startStyle?: "link" | "button";
+  /** Most columns on large screens (default 5). */
+  columns?: number;
 }
 
 /**
  * Photo grid with a full-screen lightbox. Phones: two columns (an odd first
  * photo spans both). Desktop: up to five columns in one row.
  */
-export function Gallery({ photos, dir, labels, startStyle = "link" }: Props) {
+export function Gallery({ photos, dir, labels, startStyle = "link", columns = 5 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [index, setIndex] = useState<number | null>(null);
   const touchX = useRef<number | null>(null);
@@ -85,7 +87,7 @@ export function Gallery({ photos, dir, labels, startStyle = "link" }: Props) {
 
   const current = index === null ? null : photos[index];
   const odd = photos.length % 2 === 1;
-  const cols = Math.min(photos.length, 5);
+  const cols = Math.min(photos.length, columns);
 
   return (
     <>

@@ -95,6 +95,9 @@ Options a brand can add on top of the ones above (all optional, see
   dark footer; `appleIcon`: a 180 x 180 Apple touch icon.
 - `galleryStart: "button"`: the gallery's "start from this kitchen" link as a
   small button.
+- `kitchens[].morePhotos`: other gallery photos of the same kitchen (they get
+  its title and start link); `galleryColumns`: most gallery columns on large
+  screens (default 5).
 
 ## Where things are
 
