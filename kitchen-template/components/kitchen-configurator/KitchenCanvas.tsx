@@ -910,7 +910,7 @@ function Rig({ controlsRef, cancelRef, points, pointsKey, layout, preview, reduc
 
 const PICK_GEOMETRY = new BoxGeometry(1, 1, 1);
 /** Light, glass and room surfaces that should not cast shadows. */
-const NO_SHADOW = new Set<string>(["led", "ledWash", "wall", "ceiling", "sky", "frame", "glassClear", "glassFrosted", "glassFluted", "glassSmoked", "glassDecor", "cabLed", "cabGlow"]);
+const NO_SHADOW = new Set<string>(["led", "ledWash", "wall", "ceiling", "sky", "frame", "glassClear", "glassFrosted", "glassFluted", "glassSmoked", "glassDecor", "glassBlack", "cabLed", "cabGlow"]);
 /** Tap targets are raycast but never drawn. */
 const PICK_MATERIAL = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 

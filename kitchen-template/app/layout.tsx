@@ -58,7 +58,10 @@ export const metadata: Metadata = {
   // Demo: <meta name="robots" content="noindex, nofollow"> on every page (or just "noindex", see demoRobots).
   robots: brand.demo ? (brand.demoRobots === "noindex" ? { index: false } : { index: false, follow: false }) : undefined,
   icons: brand.icon
-    ? { icon: [{ url: brand.icon, type: "image/png", sizes: "512x512" }], apple: [{ url: brand.icon, sizes: "512x512" }] }
+    ? {
+        icon: [{ url: brand.icon, type: "image/png", sizes: "512x512" }],
+        apple: [brand.appleIcon ? { url: brand.appleIcon, sizes: "180x180" } : { url: brand.icon, sizes: "512x512" }],
+      }
     : undefined,
   formatDetection: { telephone: false },
 };
@@ -83,7 +86,14 @@ const brandColors = {
   "--brand-dark": brand.colors.dark,
   "--brand-light": brand.colors.light,
   "--brand-ink": brand.colors.ink,
+  ...(brand.colors.onAccent ? { "--brand-on-accent": brand.colors.onAccent } : {}),
 } as CSSProperties;
+
+/** Opt-in looks, read by globals.css: dark text on a light accent, accent-coloured section lines. */
+const looks: Record<string, string> = {
+  ...(brand.colors.onAccent ? { "data-on-accent": "" } : {}),
+  ...(brand.accentLines ? { "data-accent-lines": "" } : {}),
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -91,6 +101,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang={DEFAULT_LANG}
       dir={dirOf(DEFAULT_LANG)}
       style={brandColors}
+      {...looks}
       className={`${manrope.variable} ${almarai.variable} ${kufi.variable} ${cormorant.variable}`}
       suppressHydrationWarning
     >

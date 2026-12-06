@@ -98,6 +98,10 @@ export const ar: Dictionary = {
   footer: {
     demo: "نسخة تجريبية لـ {brand}",
     links: "روابط الموقع",
+    call: "اتصل علينا",
+    follow: "تابعنا",
+    tiktok: "تيك توك",
+    snapchat: "سناب شات",
   },
 
   notFound: {

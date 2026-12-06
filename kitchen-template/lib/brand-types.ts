@@ -58,6 +58,13 @@ export type BrandCatalog = Partial<
     >
   >
 > & {
+  /**
+   * Options added in front of a list, the shared one or the brand's own
+   * (e.g. two more worktops on top of the shared ones).
+   */
+  extra?: Partial<
+    Bilingual<Pick<KitchenConfiguratorConfig, "colorGroups" | "worktops" | "backsplashes" | "handleTypes" | "handleColors" | "shelfColors">>
+  >;
   /** First design in the configurator (merged over the shared default). */
   defaultState?: Partial<KitchenState>;
   /** Design of small previews. */
@@ -80,6 +87,8 @@ export interface BrandConfig {
   };
   /** Square image (512 x 512 PNG) used for the favicon and the Apple touch icon. */
   icon?: string;
+  /** Apple touch icon (180 x 180 PNG, no transparency), when it differs from `icon`. */
+  appleIcon?: string;
   colors: {
     /** Main buttons (white text on it), active states, highlights. */
     accent: string;
@@ -91,6 +100,11 @@ export interface BrandConfig {
     light: string;
     /** Text colour. */
     ink: string;
+    /**
+     * Text on accent fills (buttons, active tabs), white by default. Set a
+     * dark colour for a light accent such as gold.
+     */
+    onAccent?: string;
   };
   whatsapp: {
     /** International number, digits only, no "+" or leading zeros. */
@@ -104,6 +118,10 @@ export interface BrandConfig {
   };
   /** Phone number as written on the page, e.g. "+968 9786 5811" (the call link uses its digits). */
   phone?: string;
+  /** More numbers for the footer, as written on the page, each with a call link. */
+  phones?: string[];
+  /** Social accounts in the footer (full profile links). */
+  social?: { tiktok?: string; snapchat?: string };
   /** Google rating badge. Use real figures only. */
   rating?: { score: string; count: number; url: string };
   /** "Services": one line each, with a line icon. Empty or missing = section hidden. */
@@ -156,6 +174,17 @@ export interface BrandConfig {
    * a live 3D preview; "logo" shows the logo, `since`, the title and one button.
    */
   hero?: "preview" | "logo";
+  /**
+   * The "logo" hero: `dark` puts it on the dark colour with the onDark logo,
+   * `tagline` adds the tagline and city under the logo, `whatsapp` a WhatsApp
+   * button next to the main one. The Google rating shows under the buttons
+   * when `rating` is set.
+   */
+  logoHero?: { dark?: boolean; tagline?: boolean; whatsapp?: boolean };
+  /** Thin accent-coloured lines between the sections, header and footer (instead of grey ones). */
+  accentLines?: boolean;
+  /** "Start from this kitchen" under gallery photos: a text link (default) or a small outlined button. */
+  galleryStart?: "link" | "button";
   /** Header: nav links and WhatsApp button (both default true). */
   header?: { nav?: boolean; whatsapp?: boolean };
   /** Frames around the service icons: the accent colour (default) or a neutral grey. */
@@ -205,4 +234,6 @@ export type ServiceIcon =
   | "shutter"
   | "ironwork"
   | "accessories"
-  | "airConditioning";
+  | "airConditioning"
+  | "aluminium"
+  | "install";

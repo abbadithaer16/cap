@@ -57,8 +57,9 @@ export function summarize(state: KitchenState, config: KitchenConfiguratorConfig
   items.push([t.backsplash, label(config.backsplashes, state.backsplash)]);
 
   // Step 5: handles
-  // Hidden handles have no colour, unless aluminium frame doors use it.
-  const noColor = (state.handle === "gola" || state.handle === "push") && state.door !== "frame";
+  // Hidden handles have no colour, unless aluminium frame doors use it. A single
+  // handle colour is part of the handle's name.
+  const noColor = ((state.handle === "gola" || state.handle === "push") && state.door !== "frame") || config.handleColors.length < 2;
   items.push([
     t.handles,
     noColor

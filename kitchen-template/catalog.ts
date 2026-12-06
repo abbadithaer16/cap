@@ -13,7 +13,7 @@
  *
  * Options marked `optIn: true` are off unless a brand lists them in
  * `planner.show`, for example:
- *   show: ["glass.decorative", "frame.silver", "tall.glass"]
+ *   show: ["glass.decorative", "glass.black", "frame.silver", "tall.glass"]
  *
  * Kitchen colours, worktops, handles and room options live in
  * kitchen.catalog.ts.
@@ -84,6 +84,7 @@ export const plannerCatalog = {
     { id: "fluted", label: L("Fluted", "مضلّع") },
     { id: "smoked", label: L("Smoked", "مدخّن") },
     { id: "decorative", optIn: true, label: L("Decorative", "زجاج مزخرف") },
+    { id: "black", optIn: true, label: L("Black smoked", "أسود مدخّن") },
   ],
   frames: [
     { id: "black", color: "#1C1C1C", label: L("Black", "أسود") },

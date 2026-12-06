@@ -103,7 +103,21 @@ export type CabinetColor =
       /** Metallic sheen (anodised aluminium, champagne). */
       metallic?: boolean;
     })
-  | (Option & { kind: "wood"; color: string; wood: WoodParams });
+  | (Option & { kind: "wood"; color: string; wood: WoodParams })
+  /**
+   * A stone, concrete or metal look on the fronts (marble-look gloss,
+   * concrete, oxidised metal), drawn like a worktop from `surface`. Its
+   * `finish` is part of the colour (default matte): the matte/gloss choice
+   * does not apply to it.
+   */
+  | (Option & {
+      kind: "surface";
+      color: string;
+      surface: Omit<WorktopOption, "id" | "label">;
+      finish?: PaintFinishId;
+      /** Slight metal sheen (oxidised metal). */
+      metallic?: boolean;
+    });
 
 export interface ColorGroup {
   id: string;
@@ -111,7 +125,8 @@ export interface ColorGroup {
   colors: CabinetColor[];
 }
 
-export type WorktopKind = "marble" | "granite" | "quartz" | "concrete" | "wood" | "terrazzo";
+/** "rust": oxidised metal, a rust and bronze patina. */
+export type WorktopKind = "marble" | "granite" | "quartz" | "concrete" | "wood" | "terrazzo" | "rust";
 
 export interface WorktopOption extends Option {
   kind: WorktopKind;
@@ -392,8 +407,8 @@ export type BaseApplianceId = "oven" | "cooker" | "dishwasher" | "microwave";
 export type HobId = "gas60" | "gas90" | "induction60" | "induction90";
 export type HoodId = "chimney60" | "chimney90" | "hidden" | "island";
 export type PlannerFridgeId = "integrated" | "freestanding";
-/** "decorative": frosted glass with a clear ornamental pattern. */
-export type GlassType = "clear" | "frosted" | "fluted" | "smoked" | "decorative";
+/** "decorative": frosted glass with a clear ornamental pattern. "black": black smoked glass, darker than "smoked". */
+export type GlassType = "clear" | "frosted" | "fluted" | "smoked" | "decorative" | "black";
 export type FrameId = "black" | "bronze" | "gold" | "silver" | "champagne";
 export type SinkSize = "single60" | "single80" | "double100" | "double120";
 export type SinkMaterial = "steel" | "granite";

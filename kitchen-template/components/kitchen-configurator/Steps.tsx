@@ -29,8 +29,18 @@ interface StepProps {
 
 const WALLS_PER_LAYOUT = { I: 1, L: 2, U: 3 } as const;
 
-/** CSS-only swatch: flat paint, or a few stripes suggesting the wood grain. */
+/** CSS-only swatch: flat paint, a few stripes suggesting the wood grain, or soft clouds for stone and metal looks. */
 export function swatchStyle(c: CabinetColor): CSSProperties {
+  if (c.kind === "surface") {
+    const [a = c.color, b = a] = c.surface.accents ?? [];
+    const layers = [
+      `radial-gradient(circle at 28% 30%, ${a}aa 0 16%, transparent 44%)`,
+      `radial-gradient(circle at 74% 72%, ${b}99 0 14%, transparent 42%)`,
+    ];
+    if (c.surface.kind === "marble") layers.unshift(`linear-gradient(118deg, transparent 44%, ${a} 47%, transparent 52%)`);
+    if (c.finish === "gloss") layers.unshift("linear-gradient(135deg, rgb(255 255 255 / 0.45), transparent 40%)");
+    return { backgroundColor: c.color, backgroundImage: layers.join(", ") };
+  }
   if (c.kind === "wood") {
     const { base, dark, light } = c.wood;
     return {
@@ -289,9 +299,10 @@ export function StepContent(props: StepProps) {
           </div>
         </fieldset>
         {/* Gola and push-to-open show no handle; aluminium frame doors still use the colour. */}
+        {/* One handle colour only: it is part of the handle's name, nothing to choose. */}
         {(state.handle === "gola" || state.handle === "push") && state.door !== "frame" ? (
           <Note>{text.handleColorHidden}</Note>
-        ) : (
+        ) : config.handleColors.length < 2 ? null : (
           <fieldset>
             <legend className="mb-3 font-display text-sm font-bold text-ink">{text.handleColor}</legend>
             <div className="flex flex-wrap gap-x-2 gap-y-3">
@@ -334,7 +345,7 @@ function ColorStep({ state, config, text, target, setTarget, update, idPrefix, h
   const activeColors = active.map((k) => findColor(config, state.colors[k]));
   // Colours with a finish of their own ("White gloss") take no matte/gloss choice.
   const anyPaint = activeColors.some((c) => c.kind === "paint" && !c.finish);
-  const anyFixed = activeColors.some((c) => c.kind === "paint" && !!c.finish);
+  const anyFixed = activeColors.some((c) => (c.kind === "paint" && !!c.finish) || c.kind === "surface");
   const custom = allSame && isCustomColor(current) ? current : null;
   const targetLabel = (t: TargetChoice) => text.colorTargets[t];
   const selected =

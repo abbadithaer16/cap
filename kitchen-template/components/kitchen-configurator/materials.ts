@@ -20,6 +20,14 @@ type Group<K extends MatKey> = Record<K, Material>;
  */
 function frontMaterial(c: CabinetColor, paint: PaintFinishId) {
   if (c.kind === "wood") return new MeshStandardMaterial({ map: woodTexture(c.wood), roughness: 0.55 });
+  if (c.kind === "surface") {
+    // Stone, concrete or metal look: the worktop texture, with its own sheen.
+    const map = worktopTexture({ id: `front-${c.id}`, label: c.label, ...c.surface });
+    const metalness = c.metallic ? 0.35 : 0;
+    return c.finish === "gloss"
+      ? new MeshPhysicalMaterial({ map, metalness, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 })
+      : new MeshStandardMaterial({ map, metalness, roughness: c.surface.roughness ?? 0.6 });
+  }
   const finish = c.finish ?? paint;
   if (c.metallic) {
     return finish === "gloss"
@@ -92,7 +100,7 @@ export function wallMaterial(color: string) {
 
 type StaticKey =
   | "gola" | "steel" | "glass" | "basin" | "ceiling" | "frame" | "sky"
-  | "glassClear" | "glassFrosted" | "glassFluted" | "glassSmoked" | "glassDecor"
+  | "glassClear" | "glassFrosted" | "glassFluted" | "glassSmoked" | "glassDecor" | "glassBlack"
   | "frameBlack" | "frameBronze" | "frameGold" | "frameSilver" | "frameChampagne" | "cabLed" | "cabGlow"
   | "granite" | "graniteBowl" | "tapChrome" | "tapBlack" | "tapGold";
 
@@ -108,6 +116,8 @@ export function staticMaterials(): Group<StaticKey> {
     glassFrosted: cabinetGlass("#f1f3f3", 0.72, 0.85),
     glassFluted: cabinetGlass("#ffffff", 0.62, 0.3, flutedTexture()),
     glassSmoked: cabinetGlass("#3a3530", 0.6, 0.06),
+    // Black smoked glass: dark, the lit shelves behind it still show.
+    glassBlack: cabinetGlass("#0d0d0e", 0.74, 0.05),
     // Clear glass with a frosted ornament (the pattern is in the alpha map).
     glassDecor: new MeshStandardMaterial({
       color: "#f2f4f4",

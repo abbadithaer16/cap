@@ -20,13 +20,15 @@ interface Props {
   photos: GalleryPhoto[];
   dir: "ltr" | "rtl";
   labels: { enlarge: string; startFrom: string; gallery: string; close: string; previous: string; next: string };
+  /** "Start from this kitchen" under each photo: a text link (default) or a small outlined button. */
+  startStyle?: "link" | "button";
 }
 
 /**
  * Photo grid with a full-screen lightbox. Phones: two columns (an odd first
  * photo spans both). Desktop: up to five columns in one row.
  */
-export function Gallery({ photos, dir, labels }: Props) {
+export function Gallery({ photos, dir, labels, startStyle = "link" }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [index, setIndex] = useState<number | null>(null);
   const touchX = useRef<number | null>(null);
@@ -125,7 +127,11 @@ export function Gallery({ photos, dir, labels }: Props) {
                   {p.startHref && (
                     <a
                       href={p.startHref}
-                      className="mt-0.5 inline-flex min-h-10 items-center gap-1 text-sm font-bold text-accent-ink underline-offset-4 hover:underline"
+                      className={
+                        startStyle === "button"
+                          ? "mt-1.5 inline-flex min-h-10 items-center gap-1.5 rounded-full border border-accent px-3.5 text-sm font-bold text-ink transition-colors hover:bg-accent/15"
+                          : "mt-0.5 inline-flex min-h-10 items-center gap-1 text-sm font-bold text-accent-ink underline-offset-4 hover:underline"
+                      }
                     >
                       {labels.startFrom}
                       <ArrowRight className="size-3.5 shrink-0 rtl:rotate-180" aria-hidden="true" />

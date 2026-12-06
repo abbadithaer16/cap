@@ -351,14 +351,20 @@ function pickLang<T>(value: Bilingual<T>, lang: Lang): T {
   return value as T;
 }
 
-/** This catalogue with a brand's own lists (brand.catalog) in place of the shared ones. */
+/**
+ * This catalogue with a brand's own lists (brand.catalog) in place of the
+ * shared ones, and its `extra` options in front of the list they join.
+ */
 function withBrand(over: BrandCatalog | undefined): Catalog {
   if (!over) return catalog;
-  const { defaultState, previewState, ...lists } = over;
+  const { defaultState, previewState, extra, ...lists } = over;
   const defined = Object.fromEntries(Object.entries(lists).filter(([, v]) => v !== undefined));
+  const merged: Record<string, unknown> = { ...catalog, ...defined };
+  for (const [key, more] of Object.entries(extra ?? {})) {
+    if (more) merged[key] = [...(more as unknown[]), ...((merged[key] as unknown[] | undefined) ?? [])];
+  }
   return {
-    ...catalog,
-    ...defined,
+    ...merged,
     defaultState: { ...catalog.defaultState, ...defaultState },
     previewState: { ...catalog.previewState, ...previewState },
   } as Catalog;

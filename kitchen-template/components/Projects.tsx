@@ -48,6 +48,7 @@ export function Projects({ lang }: { lang: Lang }) {
             photos={photos}
             dir={dirOf(lang)}
             labels={{ enlarge: d.enlarge, startFrom: d.startFrom, gallery: d.gallery, close: d.close, previous: d.previous, next: d.next }}
+            {...(brand.galleryStart ? { startStyle: brand.galleryStart } : {})}
           />
         ) : (
           <ul className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-5">

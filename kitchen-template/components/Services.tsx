@@ -7,8 +7,10 @@ import {
   CookingPot,
   DoorClosed,
   DoorOpen,
+  DraftingCompass,
   Fence,
   Gem,
+  Layers,
   Microwave,
   Palette,
   Shirt,
@@ -41,6 +43,8 @@ const ICONS: Record<ServiceIcon, LucideIcon> = {
   ironwork: Fence,
   accessories: Gem,
   airConditioning: AirVent,
+  aluminium: Layers,
+  install: DraftingCompass,
 };
 
 /** The brand's services from brand.config.ts: a line icon, a title and one line each. */

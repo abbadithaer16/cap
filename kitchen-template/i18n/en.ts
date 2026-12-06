@@ -104,6 +104,11 @@ export const en = {
   footer: {
     demo: "Demo version for {brand}",
     links: "Site links",
+    /** Above the phone numbers and the social links (brand.phones, brand.social). */
+    call: "Call us",
+    follow: "Follow us",
+    tiktok: "TikTok",
+    snapchat: "Snapchat",
   },
 
   notFound: {

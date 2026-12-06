@@ -50,6 +50,7 @@ export type MatKey =
   | "glassFluted"
   | "glassSmoked"
   | "glassDecor"
+  | "glassBlack"
   | "frameBlack"
   | "frameBronze"
   | "frameGold"
@@ -86,6 +87,7 @@ const GLASS_KEYS: Record<GlassType, MatKey> = {
   fluted: "glassFluted",
   smoked: "glassSmoked",
   decorative: "glassDecor",
+  black: "glassBlack",
 };
 const FRAME_KEYS: Record<FrameId, MatKey> = {
   black: "frameBlack",

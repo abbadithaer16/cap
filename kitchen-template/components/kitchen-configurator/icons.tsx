@@ -85,6 +85,14 @@ export function WorktopSwatch({ kind, color, accents = [] }: { kind: WorktopKind
             fill={accents[i % Math.max(1, accents.length)] ?? a0}
           />
         ))}
+      {kind === "rust" &&
+        [
+          [10, 12, 9],
+          [30, 28, 11],
+          [52, 10, 8],
+          [46, 32, 7],
+          [18, 34, 6],
+        ].map(([x, y, r], i) => <circle key={i} cx={x} cy={y} r={r} fill={accents[i % Math.max(1, accents.length)] ?? a0} fillOpacity="0.55" />)}
       {kind === "concrete" &&
         [8, 19, 33, 46, 57, 26, 51].map((x, i) => <circle key={i} cx={x} cy={((i * 11) % 34) + 4} r="0.9" fill="#6f6d69" fillOpacity="0.7" />)}
       {kind === "wood" && (

@@ -150,6 +150,36 @@
   outline-offset: 2px;
 }
 
+/*
+ * A light accent such as gold (brand.colors.onAccent): text on accent fills
+ * in that colour instead of white, so buttons and active tabs stay legible.
+ */
+:root[data-on-accent] .bg-accent.text-white,
+:root[data-on-accent] .has-checked\:bg-accent:has(:checked) {
+  color: var(--brand-on-accent);
+}
+:root[data-on-accent] ::selection {
+  color: var(--brand-on-accent);
+}
+
+/*
+ * brand.accentLines: the lines between sections, under the header and above
+ * the footer are thin accent-coloured hairlines that fade out at both ends.
+ */
+:root[data-accent-lines] main > section + section,
+:root[data-accent-lines] main > section.border-t {
+  border-top-width: 1px;
+  border-image: linear-gradient(90deg, transparent, var(--brand-accent) 30%, var(--brand-accent) 70%, transparent) 1;
+}
+:root[data-accent-lines] header.bg-dark {
+  border-bottom: 1px solid;
+  border-image: linear-gradient(90deg, transparent, color-mix(in oklab, var(--brand-accent) 70%, transparent), transparent) 1;
+}
+:root[data-accent-lines] footer.bg-dark {
+  border-top: 1px solid;
+  border-image: linear-gradient(90deg, transparent, var(--brand-accent) 30%, var(--brand-accent) 70%, transparent) 1;
+}
+
 /* Native <dialog> lightbox */
 dialog.lightbox {
   max-width: 100vw;

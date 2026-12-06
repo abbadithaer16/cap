@@ -7,7 +7,8 @@ WhatsApp. Next.js App Router, TypeScript, Tailwind CSS 4, static export to
 
 Default brand: **Alman Kitchens** (Muscat), in `brand.config.ts`.
 Other brands live in `brands/<id>/brand.config.ts` (now: **Al Wawan
-Aluminium & Metal Kitchens**, Kuwait, in `brands/alwawan/`).
+Aluminium & Metal Kitchens**, Kuwait, in `brands/alwawan/`, and **Roa'a
+Kitchens / مطابخ رؤا**, Jazan, in `brands/roaa/`).
 
 ## Commands
 
@@ -20,6 +21,10 @@ npm run deploy-zip   # out/ -> site-deploy.zip (index.html at the root)
 npm run build:alwawan                 # Al Wawan in out-alwawan/
 npm run dev:alwawan                   # Al Wawan at http://localhost:3000
 BRAND=alwawan npm run deploy-zip      # out-alwawan/ -> alwawan-deploy.zip
+
+npm run build:roaa                    # Roa'a Kitchens in out-roaa/
+npm run dev:roaa                      # Roa'a Kitchens at http://localhost:3000
+BRAND=roaa npm run deploy-zip         # out-roaa/ -> roaa-deploy.zip
 ```
 
 `npm run build` and `npm run dev` first run `scripts/optimize-images.mjs`,
@@ -77,6 +82,19 @@ Options a brand can add on top of the ones above (all optional, see
   glass, silver/champagne frames, a lit glass tall cabinet.
 - `kitchens[].shape` (layout and wall lengths) and `blurb`; `galleryCaptions`.
 - `demoRobots: "noindex"` for a demo that should only carry `noindex`.
+- `catalog.extra`: colours, worktops, backsplashes, handles or shelf colours
+  added in front of the shared lists (the shared ones stay). Door colours can
+  be `kind: "surface"` (a marble, concrete or rust look drawn like a worktop,
+  optionally gloss or metallic).
+- `logoHero`: for `hero: "logo"`, a dark hero (`dark`), the tagline under the
+  logo (`tagline`) and a second WhatsApp button (`whatsapp`); the rating
+  badge shows when `rating` is set.
+- `colors.onAccent`: text colour on accent buttons when white is too light
+  (e.g. dark text on gold); `accentLines`: thin accent lines between sections.
+- `phones` (several numbers) and `social` (`tiktok`, `snapchat`): shown in a
+  dark footer; `appleIcon`: a 180 x 180 Apple touch icon.
+- `galleryStart: "button"`: the gallery's "start from this kitchen" link as a
+  small button.
 
 ## Where things are
 

@@ -8,7 +8,9 @@
     "typecheck": "tsc --noEmit",
     "deploy-zip": "node scripts/zip-out.mjs",
     "build:alwawan": "BRAND=alwawan npm run build",
-    "dev:alwawan": "BRAND=alwawan npm run dev"
+    "dev:alwawan": "BRAND=alwawan npm run dev",
+    "build:roaa": "BRAND=roaa npm run build",
+    "dev:roaa": "BRAND=roaa npm run dev"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

@@ -219,6 +219,29 @@ function concrete(o: WorktopOption): Texture {
   return toTexture(c, [120, 120]);
 }
 
+/**
+ * Oxidised metal: patina clouds in the accent colours (bronze, rust, dark
+ * and pale tones), soft vertical runs and a fine grain.
+ */
+function rust(o: WorktopOption): Texture {
+  const S = 512;
+  const { c, ctx } = canvas(S, S);
+  const rand = rng(o.seed ?? 61);
+  const tones = o.accents?.length ? o.accents : ["#8B6A4C", "#4A3C31", "#9C8E7E"];
+  ctx.fillStyle = o.color;
+  ctx.fillRect(0, 0, S, S);
+  blotches(ctx, S, rand, 70, tones, 30, 150, 0.1, 0.28);
+  blotches(ctx, S, rand, 220, tones, 4, 26, 0.12, 0.35);
+  // Runs: thin, faint vertical streaks the full height, so the tile repeats.
+  for (let i = 0; i < 60; i++) {
+    const x = rand() * S;
+    ctx.fillStyle = rgba(tones[Math.floor(rand() * tones.length)], 0.04 + rand() * 0.08);
+    for (const dx of [-S, 0, S]) ctx.fillRect(x + dx, 0, 1 + rand() * 5, S);
+  }
+  noise(ctx, S, rand, 18);
+  return toTexture(c, [90, 90]);
+}
+
 /** Terrazzo: pale base with angular chips in the accent colours. */
 function terrazzo(o: WorktopOption): Texture {
   const S = 1024;
@@ -261,6 +284,7 @@ export function worktopTexture(o: WorktopOption): Texture {
     if (o.kind === "granite") return speckle(o, false);
     if (o.kind === "quartz") return speckle(o, true);
     if (o.kind === "terrazzo") return terrazzo(o);
+    if (o.kind === "rust") return rust(o);
     return concrete(o);
   });
 }
