@@ -103,6 +103,17 @@ Options a brand can add on top of the ones above (all optional, see
   number). A WhatsApp link carries text only, so the picture goes through the
   phone's share menu (the chat just opened comes first), or is saved to attach
   where a device can't share files.
+- `kitchen.realMeasurements.enabled` (on by default; `false` turns it off):
+  the designer starts with "Your kitchen's measurements": shape (one wall, L,
+  U, parallel, with or without an island), every wall in cm, the ceiling,
+  windows and doors, and the water / gas / fridge points, with a live top-view
+  sketch. Cabinets are fitted to each wall exactly (standard widths plus
+  fillers), with corner units, nothing in front of doors or windows, the sink
+  at the water point (or under a window), the hob and hood at the gas point
+  and the tall units up to the ceiling. Brand kitchens become styles that
+  keep the visitor's sizes. The send window adds "attach a photo of your
+  kitchen" and shares the photo, the sketch and the 3D picture; the message
+  lists every size and a link that opens the same design (`#d=...`).
 
 ## Where things are
 

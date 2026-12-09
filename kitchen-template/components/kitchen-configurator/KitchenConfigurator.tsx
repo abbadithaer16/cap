@@ -1,12 +1,12 @@
 "use client";
 
-import { Check, ChevronDown, ChevronUp, Download, ImageIcon, LoaderCircle, Moon, RotateCcw, Sparkles, Sun, X } from "lucide-react";
+import { Camera, Check, ChevronDown, ChevronUp, Download, ImageIcon, LoaderCircle, Moon, RotateCcw, Ruler, Sparkles, Sun, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { CabinetPanel } from "./CabinetPanel";
-import { normalizeState, resolveDimensions, sanitizeState } from "./defaults";
+import { normalizeState, resolveDimensions, sanitizeState, startState } from "./defaults";
 import { hasWebGL, isLowPowerDevice, isMobileDevice, prefersReducedMotion } from "./device";
 import { fridgeFit, islandSlot } from "./fit";
 import { WhatsAppGlyph } from "./icons";
@@ -19,15 +19,19 @@ import {
   normalizeCabinets,
   parseSelection,
   removeUnit,
+  runDefs,
   selectableKeys,
   selectedInfo,
   widthForSpace,
 } from "./layout";
-import { buildMessage, makeReference, summarize, whatsappUrl } from "./message";
+import { designInHash, packDesign, unpackDesign } from "./link";
+import { buildMessage, makeReference, runName, summarize, whatsappUrl } from "./message";
+import { RoomStep } from "./RoomStep";
+import { sketchPng, sketchSvg } from "./sketch";
 import { composeSnapshot, downloadBlob } from "./snapshot";
-import { STEP_KEYS, StepContent } from "./Steps";
+import { MEASURED_STEP_KEYS, STEP_KEYS, StepContent } from "./Steps";
 import type { TargetChoice } from "./Steps";
-import type { BrandInfo, Dimensions, KitchenConfiguratorConfig, KitchenState, SendImageText, StartKitchen, Unit, WhatsAppTarget } from "./types";
+import type { BrandInfo, Dimensions, KitchenConfiguratorConfig, KitchenState, MeasureText, SendImageText, StartKitchen, Unit, WhatsAppTarget } from "./types";
 
 const KitchenCanvas = dynamic(() => import("./KitchenCanvas"), { ssr: false, loading: () => null });
 
@@ -53,8 +57,12 @@ export interface KitchenConfiguratorProps {
   sendImage?: SendImageText;
 }
 
-/** The design picture for the send window: ready to share (or to save where files can't be shared). */
-type Shot = { state: "busy" } | { state: "none" } | { state: "ready"; file: File; share: boolean };
+/**
+ * The pictures for the send window, made when it opens: the design, and with
+ * real measurements the top-view sketch first. The visitor's own photo is
+ * added in front of them when they attach one.
+ */
+type Shot = { state: "busy" } | { state: "none" } | { state: "ready"; files: File[] };
 
 type Support = "checking" | "ok" | "none";
 type Quality = "high" | "low";
@@ -66,6 +74,7 @@ function forcedQuality(): Quality | null {
 }
 
 const fill = (s: string, name: string) => s.replace("{name}", name);
+const fillVars = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g, (m, k: string) => vars[k] ?? m);
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
 /** Edits that can be undone, at most. */
 const HISTORY = 40;
@@ -74,13 +83,52 @@ const HISTORY = 40;
  * Apply a kitchen's options on top of the current design (layout and walls
  * stay, unless the kitchen has a shape of its own). Cabinets start again
  * from the automatic layout plus the kitchen's cabinet options.
+ *
+ * With real measurements the kitchen is a style only: its colours, doors,
+ * worktop, handles, appliances and lights go on the visitor's own room,
+ * whose shape, walls, island and fixed points never change.
  */
 function withKitchen(s: KitchenState, k: StartKitchen, config: KitchenConfiguratorConfig, dims: Dimensions) {
   const { layout: _layout, walls: _walls, ...look } = k.state;
+  if (s.room) {
+    const { island: _island, islandTop: _top, room: _room, cabinets: _cabinets, fridgePosition: _pos, seating: _seating, table: _table, ...style } = look;
+    // A fridge point means the visitor has a fridge: a style without one keeps theirs.
+    if (s.room.fridge && style.fridge === "none" && s.fridge !== "none") delete style.fridge;
+    const next = normalizeState({ ...s, ...style, colors: { ...s.colors, ...(style.colors ?? {}) }, cabinets: undefined }, config);
+    return config.planner ? applyPlannerStyle(next, dims, k.planner, config.planner) : next;
+  }
   const shape = k.shape ? { layout: k.shape.layout, walls: [...k.shape.walls] as KitchenState["walls"] } : {};
   const next = normalizeState({ ...s, ...look, ...shape, colors: { ...s.colors, ...(look.colors ?? {}) }, cabinets: undefined }, config);
   return config.planner ? applyPlannerStyle(next, dims, k.planner, config.planner) : next;
 }
+
+/** The visitor's photo, at most 1600 px on its long side, as JPEG (the original if it can't be read). */
+async function compressPhoto(file: File, name: string): Promise<File> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+    return blob ? new File([blob], name, { type: "image/jpeg" }) : file;
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const canShareFiles = (files: File[]) =>
+  files.length > 0 && typeof navigator !== "undefined" && typeof navigator.canShare === "function" && navigator.canShare({ files });
 
 export function KitchenConfigurator({
   config,
@@ -97,8 +145,12 @@ export function KitchenConfigurator({
   const text = config.text;
   const dims = useMemo(() => resolveDimensions(config), [config]);
   const idPrefix = useId().replace(/:/g, "");
+  // Real measurements: the first step is the visitor's own kitchen, brand kitchens are styles.
+  const measured = Boolean(config.realMeasurements);
+  const mt: MeasureText = text.measure;
+  const stepKeys: readonly (typeof STEP_KEYS[number] | typeof MEASURED_STEP_KEYS[number])[] = measured ? MEASURED_STEP_KEYS : STEP_KEYS;
 
-  const [state, setState] = useState<KitchenState>(() => normalizeState(config.defaultState, config));
+  const [state, setState] = useState<KitchenState>(() => startState(config));
   const [step, setStep] = useState(0);
   const [target, setTarget] = useState<TargetChoice>("all");
   const [expanded, setExpanded] = useState(true);
@@ -110,6 +162,12 @@ export function KitchenConfigurator({
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [activeKitchen, setActiveKitchen] = useState<string | null>(null);
+  // The brand kitchen whose style was applied last (named in the message; its cabinet options come back after a size change).
+  const [style, setStyle] = useState<StartKitchen | null>(null);
+  const styleRef = useRef(style);
+  styleRef.current = style;
+  // Dimension lines and labels in the 3D view (real measurements only).
+  const [showDims, setShowDims] = useState(true);
   // Bumped when a kitchen is chosen, so the 3D view re-frames from the default angle.
   const [fitToken, setFitToken] = useState(0);
   const handleRef = useRef<KitchenCanvasHandle | null>(null);
@@ -125,6 +183,10 @@ export function KitchenConfigurator({
   const [shot, setShot] = useState<Shot>({ state: "busy" });
   const [shared, setShared] = useState(false);
   const shotRun = useRef(0);
+  // Real measurements: the visitor's photo and the link that opens this design.
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [designLink, setDesignLink] = useState("");
   // Cabinet planner: selected cabinet ("run|zone|id"), error message, undo history.
   const [selected, setSelected] = useState<string | null>(null);
   /** Selected cabinet shown open in 3D (doors / drawers out). */
@@ -136,11 +198,32 @@ export function KitchenConfigurator({
   stateRef.current = state;
   const [accent, setAccent] = useState("#F5821F");
 
+  /** Open a design sent as a link (#d=...): the exact kitchen, measurements included. */
+  const openDesignLink = useCallback(
+    (code: string) => {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      unpackDesign(code)
+        .then((raw) => {
+          const loaded = sanitizeState(raw, config);
+          if (!loaded) return;
+          stateRef.current = loaded;
+          setState(loaded);
+          setActiveKitchen(null);
+          setStyle(null);
+          setFitToken((t) => t + 1);
+        })
+        .catch(() => undefined);
+    },
+    [config],
+  );
+
   useEffect(() => {
     // Client-only, once after mount: restore the design, then capability checks.
-    // A link like /design/#start=<kitchen id> wins over the saved design.
+    // A link like /design/#start=<kitchen id> wins over the saved design,
+    // and a design link (#d=...) over both.
     const start = /^#start=([\w-]+)$/.exec(window.location.hash)?.[1];
     const kitchen = start ? kitchens.find((k) => k.id === start) : undefined;
+    const link = designInHash(window.location.hash);
     let saved: KitchenState | null = null;
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY);
@@ -148,10 +231,13 @@ export function KitchenConfigurator({
     } catch {
       saved = null;
     }
-    const base = saved ?? normalizeState(config.defaultState, config);
-    if (kitchen) {
+    const base = saved ?? startState(config);
+    if (link) {
+      openDesignLink(link);
+    } else if (kitchen) {
       setState(withKitchen(base, kitchen, config, resolveDimensions(config)));
       setActiveKitchen(kitchen.id);
+      setStyle(kitchen);
       setFitToken((t) => t + 1);
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     } else if (saved) {
@@ -191,9 +277,15 @@ export function KitchenConfigurator({
   const deferred = useDeferredValue(view);
 
   const wallName = useCallback(
-    (run: string) =>
-      run === "island" ? text.planner.islandName : (text.wallLabels[run === "main" ? 0 : run === "side" ? 1 : 2] ?? text.wallLabels[0]),
-    [text],
+    (run: string) => {
+      if (run === "island") return text.planner.islandName;
+      const s = stateRef.current;
+      const index = run === "main" ? 0 : run === "side" ? 1 : 2;
+      // Measured rooms name the real walls (Wall A, B, C).
+      const wall = s.room ? runDefs(s, dims).find((r) => r.key === run)?.wallIndex : undefined;
+      return runName(s, text, wall ?? index);
+    },
+    [text, dims],
   );
 
   /** Set a new design, keeping edited cabinet runs valid (and saying when one had to be reset). */
@@ -285,22 +377,43 @@ export function KitchenConfigurator({
     setPanelError(null);
   };
 
+  /**
+   * A change to the measured room (shape, walls, openings, points, island):
+   * the cabinets are fitted again (undoable when they had been edited), with
+   * the applied style's cabinet options.
+   */
+  const updateRoom = (patch: Partial<KitchenState>) => {
+    const before = stateRef.current;
+    if (before.cabinets) remember(before);
+    let next = normalizeState({ ...before, ...patch, cabinets: undefined }, config);
+    const k = styleRef.current;
+    if (k && config.planner) next = applyPlannerStyle(next, dims, k.planner, config.planner);
+    commit(next);
+  };
+
   const applyKitchen = (k: StartKitchen) => {
     // Undoable: it replaces the visitor's cabinet edits.
     remember(stateRef.current);
     setState((s) => withKitchen(s, k, config, dims));
     setActiveKitchen(k.id);
+    setStyle(k);
     setFitToken((t) => t + 1);
-    setToast(fill(text.startApplied, k.title));
+    setToast(fill(measured ? mt.styleApplied : text.startApplied, k.title));
   };
   const applyRef = useRef(applyKitchen);
   applyRef.current = applyKitchen;
 
   // Links to #start=<kitchen id> on the same page (e.g. kitchen cards above
   // the configurator) load that kitchen and bring the configurator into view.
+  // A design link (#d=...) opened on the same page loads that design.
   useEffect(() => {
-    if (kitchens.length === 0) return;
     const onHash = () => {
+      const link = designInHash(window.location.hash);
+      if (link) {
+        openDesignLink(link);
+        rootRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+        return;
+      }
       const id = /^#start=([\w-]+)$/.exec(window.location.hash)?.[1];
       const kitchen = id ? kitchens.find((k) => k.id === id) : undefined;
       if (!kitchen) return;
@@ -310,7 +423,7 @@ export function KitchenConfigurator({
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [kitchens]);
+  }, [kitchens, openDesignLink]);
 
   const summary = summarize(effective, config, text, dims);
   // Only with shelf colours in the catalogue: does the design have open shelves to colour?
@@ -320,13 +433,37 @@ export function KitchenConfigurator({
   );
   const waHref = whatsappUrl(
     whatsapp.number,
-    buildMessage(effective, config, text, whatsapp, dims, { ref: reference, name: sendName, area: sendArea, visit: sendVisit }),
+    buildMessage(effective, config, text, whatsapp, dims, {
+      ref: reference,
+      name: sendName,
+      area: sendArea,
+      visit: sendVisit,
+      ...(measured ? { style: style?.title, link: designLink || undefined, photo: Boolean(photo) } : {}),
+    }),
   );
   const openSend = () => {
     const ref = makeReference(whatsapp.refPrefix);
     setReference(ref);
+    // "I don't know my sizes" asks for a measurement visit.
+    if (stateRef.current.room?.unknown) setSendVisit(true);
     sendRef.current?.showModal();
+    if (measured) {
+      setDesignLink("");
+      packDesign(stateRef.current, startState(config))
+        .then((code) => setDesignLink(`${window.location.origin}${window.location.pathname}#d=${code}`))
+        .catch(() => undefined);
+    }
     if (sendImage) void prepareShot(ref);
+  };
+  const pickPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      setPhoto(await compressPhoto(file, `my-kitchen-${reference || "photo"}.jpg`));
+      setShared(false);
+    } finally {
+      setPhotoBusy(false);
+    }
   };
   const closeSend = () => sendRef.current?.close();
   const sd = text.sendDialog;
@@ -371,47 +508,73 @@ export function KitchenConfigurator({
     }
   };
 
-  // The picture is made when the send window opens: phones share a file
+  /** The top-view sketch with every wall length, as a PNG (real measurements). */
+  const makeSketch = async (ref: string) => {
+    const s = stateRef.current;
+    if (!s.room) return null;
+    const css = rootRef.current ? getComputedStyle(rootRef.current) : null;
+    const font = css?.getPropertyValue("--font-sans").trim() || "sans-serif";
+    const sk = sketchSvg(s, dims, {
+      accent,
+      ink: "#2b2925",
+      wallNames: mt.wallNames,
+      cm: mt.cm,
+      pointLetters: mt.sketchLetters,
+      title: `${brand.name} · ${mt.sketchTitle} · ${ref}`,
+      font,
+    });
+    return sketchPng(sk.svg, sk.width, sk.height, 1400);
+  };
+
+  // The pictures are made when the send window opens: phones share files
   // only straight from a tap, with nothing to wait for in between.
   const prepareShot = async (ref: string) => {
     const run = ++shotRun.current;
     setSentText(false);
     setShared(false);
-    if (support !== "ok") {
+    if (support !== "ok" && !measured) {
       setShot({ state: "none" });
       return;
     }
     setShot({ state: "busy" });
-    let next: Shot = { state: "none" };
+    const files: File[] = [];
     try {
-      const blob = await makeImage(`${text.snapshotTitle} · ${ref}`);
-      if (blob) {
-        const file = new File([blob], `kitchen-design-${ref}.png`, { type: "image/png" });
-        const share = typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
-        next = { state: "ready", file, share };
-      }
+      const sketch = measured ? await makeSketch(ref) : null;
+      if (sketch) files.push(new File([sketch], `kitchen-sizes-${ref}.png`, { type: "image/png" }));
+    } catch {
+      // No sketch: the measurements are in the message anyway.
+    }
+    try {
+      const blob = support === "ok" ? await makeImage(`${text.snapshotTitle} · ${ref}`) : null;
+      if (blob) files.push(new File([blob], `kitchen-design-${ref}.png`, { type: "image/png" }));
     } catch {
       // No picture: the window falls back to the message alone.
     }
-    if (run === shotRun.current) setShot(next);
+    if (run === shotRun.current) setShot(files.length ? { state: "ready", files } : { state: "none" });
   };
 
+  /** Everything to share: the visitor's photo first, then the sketch and the design. */
+  const shareFiles = useMemo(() => (shot.state === "ready" ? [...(photo ? [photo] : []), ...shot.files] : []), [shot, photo]);
+  const canShare = useMemo(() => canShareFiles(shareFiles), [shareFiles]);
+
   const shareShot = async () => {
-    if (shot.state !== "ready") return;
-    if (shot.share) {
+    if (!shareFiles.length) return;
+    if (canShare) {
       try {
-        await navigator.share({ files: [shot.file] });
+        await navigator.share({ files: shareFiles });
         setShared(true);
         return;
       } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") return;
       }
     }
-    downloadBlob(shot.file, shot.file.name);
+    for (const f of shareFiles) downloadBlob(f, f.name);
     setShared(true);
   };
+  /** Name of a picture in the send window ("your kitchen photo", "the sizes sketch", "the design"). */
+  const imageName = (f: File) => (f === photo ? mt.images.photo : f.name.startsWith("kitchen-sizes") ? mt.images.sketch : mt.images.view);
 
-  const stepKey = STEP_KEYS[step];
+  const stepKey = stepKeys[step];
   const panelId = `${idPrefix}-panel`;
   const chip =
     "inline-flex min-h-11 items-center gap-1.5 rounded-full bg-white/95 px-3.5 text-sm font-bold text-ink shadow-sm ring-1 ring-ink/10 hover:bg-white";
@@ -424,7 +587,7 @@ export function KitchenConfigurator({
         {kitchens.length > 0 && kitchenStrip && (
           <div className="border-b border-line/25 bg-page px-4 py-2 lg:flex lg:items-center lg:gap-5 lg:px-5 lg:py-3">
             <h2 id={`${idPrefix}-start`} className="font-display text-xs font-bold text-ink lg:shrink-0 lg:text-sm">
-              {text.startTitle}
+              {measured ? mt.styleTitle : text.startTitle}
             </h2>
             <ul
               aria-labelledby={`${idPrefix}-start`}
@@ -438,7 +601,7 @@ export function KitchenConfigurator({
                       type="button"
                       onClick={() => applyKitchen(k)}
                       aria-pressed={on}
-                      aria-label={fill(text.startButton, k.title)}
+                      aria-label={fill(measured ? mt.styleButton : text.startButton, k.title)}
                       title={k.title}
                       className={`block aspect-[5/4] w-15 overflow-hidden rounded-md bg-line/20 ring-offset-2 ring-offset-page transition-shadow lg:w-20 ${
                         on ? "ring-2 ring-accent" : "ring-1 ring-ink/10 hover:ring-ink/40"
@@ -462,6 +625,7 @@ export function KitchenConfigurator({
             >
               <KitchenCanvas
                 state={deferred.state}
+                showDims={measured && showDims}
                 fitToken={deferred.fitToken}
                 selectedKey={planner ? selected : null}
                 openKey={planner && openSel === selected ? openSel : null}
@@ -495,6 +659,12 @@ export function KitchenConfigurator({
           {/* Presets (only without brand kitchens) at the start, view buttons stacked at the end. */}
           <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
             <div className="pointer-events-auto flex flex-wrap gap-2">
+              {measured && support === "ok" && (
+                <button type="button" onClick={() => setShowDims((v) => !v)} aria-pressed={showDims} className={`${chip} ${showDims ? "ring-2 ring-accent" : ""}`}>
+                  <Ruler className="size-4 text-accent" aria-hidden="true" />
+                  {mt.showDims}
+                </button>
+              )}
               {kitchens.length === 0 &&
                 config.presets.map((p) => (
                   <button key={p.id} type="button" onClick={() => update(p.state)} className={chip}>
@@ -618,7 +788,7 @@ export function KitchenConfigurator({
           className="grid grid-cols-6 gap-0.5 px-2 lg:px-4"
           onKeyDown={(e) => {
             // Arrow keys move between steps; the next step is to the right in LTR, to the left in RTL.
-            const last = STEP_KEYS.length - 1;
+            const last = stepKeys.length - 1;
             const forward = dir === "rtl" ? "ArrowLeft" : "ArrowRight";
             const backward = dir === "rtl" ? "ArrowRight" : "ArrowLeft";
             const map: Record<string, number> = { [forward]: step + 1, [backward]: step - 1, Home: 0, End: last };
@@ -627,10 +797,10 @@ export function KitchenConfigurator({
             const next = Math.min(last, Math.max(0, map[e.key]));
             setStep(next);
             setExpanded(true);
-            document.getElementById(`${idPrefix}-tab-${STEP_KEYS[next]}`)?.focus();
+            document.getElementById(`${idPrefix}-tab-${stepKeys[next]}`)?.focus();
           }}
         >
-          {STEP_KEYS.map((key, i) => {
+          {stepKeys.map((key, i) => {
             const active = i === step;
             return (
               <button
@@ -657,7 +827,7 @@ export function KitchenConfigurator({
                 >
                   {i + 1}
                 </span>
-                <span className="max-w-full truncate">{text.steps[key]}</span>
+                <span className="line-clamp-2 max-w-full text-center leading-tight">{text.steps[key]}</span>
               </button>
             );
           })}
@@ -670,19 +840,23 @@ export function KitchenConfigurator({
           hidden={!!info}
           className={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line/25 px-4 pt-4 pb-3 lg:block lg:px-6 lg:pt-6 ${expanded ? "" : "hidden"}`}
         >
-          <StepContent
-            step={stepKey}
-            state={state}
-            config={config}
-            text={text}
-            islandFits={islandFits}
-            fridgeNeededWall={fridge.neededWall}
-            hasOpenShelves={hasOpenShelves}
-            target={target}
-            setTarget={setTarget}
-            update={update}
-            idPrefix={idPrefix}
-          />
+          {stepKey === "room" ? (
+            <RoomStep state={state} config={config} dims={dims} accent={accent} update={updateRoom} idPrefix={idPrefix} />
+          ) : (
+            <StepContent
+              step={stepKey}
+              state={state}
+              config={config}
+              text={text}
+              islandFits={islandFits}
+              fridgeNeededWall={fridge.neededWall}
+              hasOpenShelves={hasOpenShelves}
+              target={target}
+              setTarget={setTarget}
+              update={update}
+              idPrefix={idPrefix}
+            />
+          )}
           <div className="mt-5 flex items-center justify-between">
             <button
               type="button"
@@ -694,8 +868,8 @@ export function KitchenConfigurator({
             </button>
             <button
               type="button"
-              onClick={() => setStep((s) => Math.min(STEP_KEYS.length - 1, s + 1))}
-              disabled={step === STEP_KEYS.length - 1}
+              onClick={() => setStep((s) => Math.min(stepKeys.length - 1, s + 1))}
+              disabled={step === stepKeys.length - 1}
               className="min-h-11 rounded-md bg-accent px-5 text-sm font-bold text-white hover:bg-accent-hover disabled:invisible"
             >
               {text.next}
@@ -767,17 +941,51 @@ export function KitchenConfigurator({
               />
               {sd.visit}
             </label>
+            {measured && (
+              <PhotoField
+                text={mt}
+                photo={photo}
+                busy={photoBusy}
+                onPick={(f) => void pickPhoto(f)}
+                onRemove={() => {
+                  setPhoto(null);
+                  setShared(false);
+                }}
+              />
+            )}
           </div>
           {sendImage && shot.state !== "none" ? (
             <SendSteps
-              text={sendImage}
+              text={
+                measured
+                  ? {
+                      ...sendImage,
+                      imageStep: mt.shareStep,
+                      share: mt.share,
+                      shareHint: fillVars(mt.shareHint, { brand: brand.name }),
+                      saveHint: mt.shareFallback,
+                    }
+                  : sendImage
+              }
               waHref={waHref}
               submit={sd.submit}
               sentText={sentText}
               onSentText={() => setSentText(true)}
-              shot={shot}
+              ready={shot.state === "ready" && !photoBusy}
+              canShare={canShare}
               shared={shared}
               onShare={shareShot}
+              saves={
+                measured && !canShare
+                  ? shareFiles.map((f) => ({
+                      label: fill(mt.save, imageName(f)),
+                      onSave: () => {
+                        downloadBlob(f, f.name);
+                        setShared(true);
+                      },
+                    }))
+                  : undefined
+              }
             />
           ) : (
             <a
@@ -816,10 +1024,82 @@ function StepMark({ n, done }: { n: number; done: boolean }) {
   );
 }
 
+/** "Attach a photo of your kitchen": camera or gallery, optional. */
+function PhotoField({
+  text,
+  photo,
+  busy,
+  onPick,
+  onRemove,
+}: {
+  text: MeasureText;
+  photo: File | null;
+  busy: boolean;
+  onPick: (file: File | undefined) => void;
+  onRemove: () => void;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!photo) {
+      setUrl(null);
+      return;
+    }
+    const u = URL.createObjectURL(photo);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [photo]);
+  const input = (
+    <input
+      type="file"
+      accept="image/*"
+      className="sr-only"
+      onChange={(e) => {
+        onPick(e.target.files?.[0]);
+        e.target.value = "";
+      }}
+    />
+  );
+  const small = "inline-flex min-h-10 cursor-pointer items-center rounded-md border border-line/60 px-3 text-sm font-bold has-focus-visible:ring-2 has-focus-visible:ring-accent";
+  if (busy) {
+    return (
+      <p className="flex min-h-14 items-center gap-2 rounded-md border border-dashed border-line/70 px-3 text-sm text-muted" role="status">
+        <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        {text.photoBusy}
+      </p>
+    );
+  }
+  if (photo && url) {
+    return (
+      <div className="flex items-center gap-3 rounded-md border border-accent/60 p-2">
+        <img src={url} alt={text.images.photo} className="size-16 shrink-0 rounded object-cover" />
+        <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+          <label className={small}>
+            {text.photoChange}
+            {input}
+          </label>
+          <button type="button" onClick={onRemove} className={`${small} text-muted hover:text-ink`}>
+            {text.photoRemove}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-md border border-dashed border-line/70 px-3 py-2 hover:border-accent has-focus-visible:ring-2 has-focus-visible:ring-accent">
+      <Camera className="size-5 shrink-0 text-accent" aria-hidden="true" />
+      <span className="min-w-0">
+        <span className="block text-[15px] font-bold">{text.photo}</span>
+        <span className="block text-xs text-muted">{text.photoHint}</span>
+      </span>
+      {input}
+    </label>
+  );
+}
+
 /**
  * Send window in two steps: 1. the message (a WhatsApp link: text only),
- * 2. the picture of the design, through the share menu, where the chat just
- * opened in step 1 comes first, or as a download to attach.
+ * 2. the pictures, through the share menu, where the chat just opened in
+ * step 1 comes first, or as downloads to attach.
  */
 function SendSteps({
   text,
@@ -827,21 +1107,25 @@ function SendSteps({
   submit,
   sentText,
   onSentText,
-  shot,
+  ready,
+  canShare,
   shared,
   onShare,
+  saves,
 }: {
   text: SendImageText;
   waHref: string;
   submit: string;
   sentText: boolean;
   onSentText: () => void;
-  shot: Shot;
+  ready: boolean;
+  canShare: boolean;
   shared: boolean;
   onShare: () => void;
+  /** Without file sharing: one download button per picture (instead of one button). */
+  saves?: { label: string; onSave: () => void }[];
 }) {
-  const ready = shot.state === "ready";
-  const share = ready && shot.share;
+  const share = ready && canShare;
   return (
     <ol className="mt-5 space-y-4">
       <li>
@@ -859,11 +1143,25 @@ function SendSteps({
           <StepMark n={2} done={shared} />
           {text.imageStep}
         </p>
-        <button type="button" onClick={onShare} disabled={!ready} aria-busy={!ready} className={`${sendButton} ${sentText && !shared ? sendMain : sendOther} disabled:opacity-60`}>
-          {ready ? <ImageIcon className="size-5 shrink-0" aria-hidden="true" /> : <LoaderCircle className="size-5 shrink-0 animate-spin" aria-hidden="true" />}
-          {ready ? (share ? text.share : text.save) : text.preparing}
-        </button>
-        <p className="mt-1.5 text-xs leading-relaxed text-muted">{ready && !share ? text.saveHint : text.shareHint}</p>
+        {ready && !share && saves?.length ? (
+          <>
+            <p className="mt-1.5 text-sm leading-relaxed">{text.saveHint}</p>
+            {saves.map((s) => (
+              <button key={s.label} type="button" onClick={s.onSave} className={`${sendButton} ${sendOther}`}>
+                <Download className="size-5 shrink-0" aria-hidden="true" />
+                {s.label}
+              </button>
+            ))}
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={onShare} disabled={!ready} aria-busy={!ready} className={`${sendButton} ${sentText && !shared ? sendMain : sendOther} disabled:opacity-60`}>
+              {ready ? <ImageIcon className="size-5 shrink-0" aria-hidden="true" /> : <LoaderCircle className="size-5 shrink-0 animate-spin" aria-hidden="true" />}
+              {ready ? (share ? text.share : text.save) : text.preparing}
+            </button>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted">{ready && !share ? text.saveHint : text.shareHint}</p>
+          </>
+        )}
       </li>
     </ol>
   );

@@ -10,8 +10,9 @@ export function LayoutIcon({ id }: { id: LayoutId }) {
     <svg viewBox="0 0 48 40" width="48" height="40" aria-hidden="true">
       <rect x="4" y="4" width="40" height="32" rx="1.5" {...stroke} strokeOpacity={0.25} />
       <rect x="4" y="4" width="40" height="9" fill="currentColor" />
-      {id !== "I" && <rect x="4" y="13" width="9" height="23" fill="currentColor" />}
+      {(id === "L" || id === "U") && <rect x="4" y="13" width="9" height="23" fill="currentColor" />}
       {id === "U" && <rect x="35" y="13" width="9" height="23" fill="currentColor" />}
+      {id === "P" && <rect x="4" y="27" width="40" height="9" fill="currentColor" />}
     </svg>
   );
 }

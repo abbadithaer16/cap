@@ -144,6 +144,13 @@ export interface BrandConfig {
   planner?: { hide?: string[]; show?: string[] };
   /** The 3D designer's colours, doors, handles… for this brand (see BrandCatalog). */
   catalog?: BrandCatalog;
+  /**
+   * The 3D designer's first step, "Your kitchen's measurements": the
+   * visitor's real walls, ceiling, windows, doors and water / gas / fridge
+   * points, the cabinets fitted to them, and the brand kitchens applied as
+   * styles only. On unless `enabled: false`.
+   */
+  kitchen?: { realMeasurements?: { enabled?: boolean } };
   city: Localized;
   /** Street and area, without the city. */
   address: Localized;

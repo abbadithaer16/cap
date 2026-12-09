@@ -5,7 +5,8 @@
  * site unchanged.
  */
 
-export type LayoutId = "I" | "L" | "U";
+/** "P": parallel, two facing walls (measured rooms only). */
+export type LayoutId = "I" | "L" | "U" | "P";
 /**
  * Door fronts. "classic": raised panel with an arched top rail; "frame":
  * slim aluminium frame (in the handle colour) around back-painted glass in
@@ -72,6 +73,53 @@ export interface KitchenState {
   shelf?: string;
   /** Cabinets the visitor has edited, per run (see RunCabinets). */
   cabinets?: Partial<Record<RunKey, RunCabinets>>;
+  /**
+   * The visitor's real room (the "measurements" step, config.realMeasurements).
+   * With it, `walls` are the real wall lengths (wall A, B, C), the layout may
+   * be "P" and the cabinets fill each wall exactly around its openings.
+   */
+  room?: RoomSpec;
+}
+
+/** Index of a measured wall: 0 = wall A, 1 = wall B, 2 = wall C. */
+export type WallIndex = 0 | 1 | 2;
+
+/**
+ * A window or door in a measured wall. Distances run from the wall's
+ * reference corner (see room.ts), in cm.
+ */
+export interface RoomOpening {
+  id: string;
+  kind: "window" | "door";
+  wall: WallIndex;
+  /** From the corner to the near edge of the opening. */
+  at: number;
+  width: number;
+  /** Window: height of the sill from the floor. */
+  sill?: number;
+  /** Window: height of the window itself. */
+  height?: number;
+}
+
+/** A fixed point on a wall (water, gas, fridge): its centre, from the corner. */
+export interface RoomPoint {
+  wall: WallIndex;
+  at: number;
+}
+
+export interface RoomSpec {
+  /** Ceiling height, cm. */
+  ceiling: number;
+  /** Parallel layout: distance between the two walls, cm. */
+  gap?: number;
+  /** Island length and width, cm (used when `island` is on). */
+  islandSize?: [number, number];
+  openings: RoomOpening[];
+  water?: RoomPoint;
+  gas?: RoomPoint;
+  fridge?: RoomPoint;
+  /** "I don't know my sizes": default sizes, measurement visit requested. */
+  unknown?: boolean;
 }
 
 export interface Option<T extends string = string> {
@@ -200,7 +248,8 @@ export interface Dimensions {
 
 export interface ConfiguratorText {
   title: string;
-  steps: { layout: string; door: string; finish: string; worktop: string; handles: string; extras: string };
+  /** `room`: the measurements step, shown instead of `layout` with config.realMeasurements. */
+  steps: { layout: string; room: string; door: string; finish: string; worktop: string; handles: string; extras: string };
   wallLabels: [string, string, string];
   island: string;
   islandHint: string;
@@ -384,12 +433,127 @@ export interface ConfiguratorText {
       accessories: string;
     };
   };
+  /** The measurements step and everything about the visitor's real room. */
+  measure: MeasureText;
   /** "Start from one of our kitchens" strip above the 3D view. */
   startTitle: string;
   /** Toast after a kitchen is applied; {name} is its title. */
   startApplied: string;
   /** Accessible name of a kitchen button; {name} is its title. */
   startButton: string;
+}
+
+/**
+ * Text of the measurements step ("Your kitchen's measurements"), its
+ * checks, the send window's photo and the measurement lines of the
+ * WhatsApp message. {w} = wall letter, {name} = window / door / point.
+ */
+export interface MeasureText {
+  shape: string;
+  shapes: Record<LayoutId, { label: string; hint: string }>;
+  withIsland: string;
+  /** Accessible name of the top-view sketch. */
+  sketch: string;
+  sketchHint: string;
+  /** Letters of the walls, e.g. ["A", "B", "C"] or ["أ", "ب", "ج"]. */
+  wallNames: [string, string, string];
+  /** "Wall {w}" */
+  wall: string;
+  wallLengths: string;
+  gap: string;
+  ceiling: string;
+  island: string;
+  islandLength: string;
+  islandWidth: string;
+  cm: string;
+  openings: string;
+  openingsHint: string;
+  addWindow: string;
+  addDoor: string;
+  window: string;
+  door: string;
+  onWall: string;
+  /** Distance from the corner (L, U) or from the start of the wall (one wall, parallel). */
+  fromCorner: string;
+  fromStart: string;
+  width: string;
+  sill: string;
+  windowHeight: string;
+  /** "Remove {name}" */
+  remove: string;
+  points: string;
+  pointsHint: string;
+  water: string;
+  gas: string;
+  fridge: string;
+  /** Distance from the corner to the middle of the point. */
+  pointAt: string;
+  pointAtStart: string;
+  set: string;
+  clear: string;
+  unknown: string;
+  unknownNote: string;
+  showDims: string;
+  /** One letter on the water and gas points of the sketch. */
+  sketchLetters: { water: string; gas: string };
+  allGood: string;
+  errors: {
+    /** {w}, {min}, {max} */
+    wallRange: string;
+    openingTooWide: string;
+    openingOutside: string;
+    /** {a}, {b}, {w} */
+    openingOverlap: string;
+    windowAboveCeiling: string;
+    windowLow: string;
+    pointOutside: string;
+    pointAtDoor: string;
+    islandNoRoom: string;
+    gapSmall: string;
+    fridgeNoRoom: string;
+  };
+  /** WhatsApp message lines. */
+  msg: {
+    title: string;
+    shape: string;
+    walls: string;
+    gap: string;
+    ceiling: string;
+    island: string;
+    /** "{name}: wall {w}, {at} cm {from}, {width} cm wide" */
+    opening: string;
+    /** ", sill {sill} cm from the floor, {height} cm high" */
+    windowExtra: string;
+    /** "{name}: wall {w}, {at} cm {from}" */
+    point: string;
+    /** {from} in the lines above: L and U kitchens / one wall and parallel. */
+    fromCorner: string;
+    fromStart: string;
+    noOpenings: string;
+    approx: string;
+    style: string;
+    link: string;
+    photo: string;
+  };
+  /** Send window: a photo of the kitchen and the pictures to share. */
+  photo: string;
+  photoHint: string;
+  photoChange: string;
+  photoRemove: string;
+  photoBusy: string;
+  /** Step 2 of the send window: share the pictures / save them (no file sharing). */
+  shareStep: string;
+  share: string;
+  shareHint: string;
+  shareFallback: string;
+  /** "Save {name}" */
+  save: string;
+  images: { photo: string; sketch: string; view: string };
+  sketchTitle: string;
+  /** Brand kitchens become styles: the strip title, the toast and the button name. */
+  styleTitle: string;
+  styleApplied: string;
+  styleButton: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -512,6 +676,11 @@ export interface KitchenConfiguratorConfig {
   text: ConfiguratorText;
   /** Cabinet-by-cabinet planner options. Without it the planner is off. */
   planner?: PlannerConfig;
+  /**
+   * First step: the visitor's real measurements (shape, walls, ceiling,
+   * windows, doors, water / gas / fridge points); the cabinets fill them.
+   */
+  realMeasurements?: boolean;
 }
 
 /** What the configurator needs to send a design to WhatsApp. */

@@ -1,9 +1,15 @@
 import { colorName, findColor } from "./defaults";
 import { TABLE_CHAIRS, islandSlot } from "./fit";
 import { DEFAULT_SINK, hasOpenShelves, islandUnits, runDefs, runUnits } from "./layout";
+import { WALLS_OF, WINDOW_DEFAULT, fromCorner, islandSize, roomGap, wallFrames } from "./room";
 import type { ColorTarget, ConfiguratorText, Dimensions, KitchenConfiguratorConfig, KitchenState, Unit, WhatsAppTarget } from "./types";
 
-const WALL_COUNT = { I: 1, L: 2, U: 3 } as const;
+const fillIn = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+
+/** Name of a wall run in the message: "Main wall", or "Wall A" in a measured room. */
+export function runName(state: KitchenState, text: ConfiguratorText, index: number) {
+  return state.room ? fillIn(text.measure.wall, { w: text.measure.wallNames[index] ?? "" }) : (text.wallLabels[index] ?? text.wallLabels[0]);
+}
 
 /** 360 -> "3.6", 400 -> "4" */
 export function formatMeters(cm: number) {
@@ -25,10 +31,16 @@ export function summarize(state: KitchenState, config: KitchenConfiguratorConfig
   const list = (parts: string[]) => (parts.length ? parts.join(text.separator) : t.none);
   const items: SummaryItem[] = [];
 
-  // Step 1: layout and walls
-  const walls = state.walls.slice(0, WALL_COUNT[state.layout]).map(formatMeters).join(" + ");
-  items.push([t.layout, label(config.layouts, state.layout)]);
-  items.push([t.walls, `${walls} ${text.meters}`]);
+  // Step 1: layout and walls (measured rooms: the shape and each wall in cm)
+  if (state.room) {
+    const m = text.measure;
+    items.push([t.layout, m.shapes[state.layout].label]);
+    items.push([t.walls, wallFrames(state).map((f) => `${m.wallNames[f.index]} ${Math.round(f.length)}`).join(" · ") + ` ${m.cm}`]);
+  } else {
+    const walls = state.walls.slice(0, WALLS_OF[state.layout]).map(formatMeters).join(" + ");
+    items.push([t.layout, label(config.layouts, state.layout)]);
+    items.push([t.walls, `${walls} ${text.meters}`]);
+  }
   const thickTop = state.island && state.islandTop && state.islandTop !== "standard" && config.islandTops;
   items.push([t.island, thickTop ? `${text.yes} (${label(config.islandTops!, state.islandTop!)})` : yesNo(state.island)]);
 
@@ -103,6 +115,53 @@ export interface SendDetails {
   name?: string;
   area?: string;
   visit?: boolean;
+  /** Name of the brand kitchen whose style was applied. */
+  style?: string;
+  /** Link that opens this exact design. */
+  link?: string;
+  /** A photo of the kitchen will follow in the chat. */
+  photo?: boolean;
+}
+
+/**
+ * The measured room in the message: shape, every wall, the ceiling, the
+ * island, each window and door, and the water / gas / fridge points.
+ */
+export function measureLines(state: KitchenState, text: ConfiguratorText): string[] {
+  const room = state.room;
+  if (!room) return [];
+  const m = text.measure;
+  const t = m.msg;
+  const cm = m.cm;
+  const from = fromCorner(state.layout) ? t.fromCorner : t.fromStart;
+  const wall = (w: number) => m.wallNames[w] ?? "";
+  const lines: string[] = [`*${t.title}*`];
+  if (room.unknown) lines.push(`• ${t.approx}`);
+  lines.push(`• ${t.shape}: ${m.shapes[state.layout].label}${state.island ? ` + ${m.withIsland}` : ""}`);
+  lines.push(`• ${t.walls}: ${wallFrames(state).map((f) => `${fillIn(m.wall, { w: wall(f.index) })} ${Math.round(f.length)} ${cm}`).join(" · ")}`);
+  if (state.layout === "P") lines.push(`• ${t.gap}: ${roomGap(state)} ${cm}`);
+  lines.push(`• ${t.ceiling}: ${room.ceiling} ${cm}`);
+  if (state.island) {
+    const [l, w] = islandSize(state);
+    lines.push(`• ${t.island}: ${l} × ${w} ${cm}`);
+  }
+  const count = WALLS_OF[state.layout];
+  const openings = room.openings.filter((o) => o.wall < count);
+  for (const kind of ["window", "door"] as const) {
+    const list = openings.filter((o) => o.kind === kind);
+    list.forEach((o, i) => {
+      const name = list.length > 1 ? `${m[kind]} ${i + 1}` : m[kind];
+      let line = fillIn(t.opening, { name, w: wall(o.wall), at: o.at, width: o.width, from });
+      if (kind === "window") line += fillIn(t.windowExtra, { sill: o.sill ?? WINDOW_DEFAULT.sill, height: o.height ?? WINDOW_DEFAULT.height });
+      lines.push(`• ${line}`);
+    });
+  }
+  if (!openings.length && !room.unknown) lines.push(`• ${t.noOpenings}`);
+  for (const key of ["water", "gas", "fridge"] as const) {
+    const p = room[key];
+    if (p && p.wall < count) lines.push(`• ${fillIn(t.point, { name: m[key], w: wall(p.wall), at: p.at, from })}`);
+  }
+  return lines;
 }
 
 /** A reference like "AK-4821" so the business can quote the design back. */
@@ -183,7 +242,7 @@ export function plannerLines(state: KitchenState, config: KitchenConfiguratorCon
   const lines: string[] = [`*${t.cabinets}*`];
   runDefs(state, dims).forEach((run, i) => {
     const units = runUnits(state, run, dims);
-    const name = text.wallLabels[i] ?? text.wallLabels[0];
+    const name = runName(state, text, run.wallIndex ?? i);
     const extras = state.cabinets?.[run.key];
     // A corner is listed only when it holds something ("Magic corner").
     const corner = (has: boolean | undefined, u?: Unit) => (has && u?.accessory ? [accessory(u)] : []);
@@ -239,21 +298,31 @@ export function buildMessage(
   if (details.area?.trim()) about.push(`${t.area}: ${details.area.trim()}`);
   if (details.visit) about.push(`${t.visit}: ${t.visitYes}`);
   // With the planner, the fridge is listed with the appliances and night mode is just a view.
+  // A measured room has its own section for the shape and walls.
   const skip = new Set(config.planner ? [t.fridge, t.night] : [t.night]);
+  if (state.room) {
+    skip.add(t.layout);
+    skip.add(t.walls);
+  }
   const items = summarize(state, config, text, dims).filter(([k]) => !skip.has(k));
   const look: string[] = [];
   for (let i = 0; i < items.length; i += 2) {
     look.push(`• ${items.slice(i, i + 2).map(([k, v]) => `${k}: ${v}`).join(" · ")}`);
   }
+  if (details.style) look.unshift(`• ${text.measure.msg.style}: ${details.style}`);
   const cabinets = plannerLines(state, config, text, dims);
+  const measure = measureLines(state, text);
   return [
     ...head,
     whatsapp.intro,
     ...(about.length ? ["", ...about] : []),
+    ...(measure.length ? ["", ...measure] : []),
     "",
     `*${t.title}*`,
     ...look,
     ...(cabinets.length ? ["", ...cabinets] : []),
+    ...(details.photo ? ["", text.measure.msg.photo] : []),
+    ...(details.link ? ["", `${text.measure.msg.link}: ${details.link}`] : []),
   ].join("\n");
 }
 

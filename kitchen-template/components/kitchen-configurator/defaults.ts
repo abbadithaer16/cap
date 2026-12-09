@@ -1,4 +1,5 @@
 import { sanitizeCabinets } from "./layout";
+import { ROOM_LIMITS, defaultRoom, sanitizeRoom } from "./room";
 import type {
   CabinetColor,
   ColorRef,
@@ -36,10 +37,18 @@ export function normalizeState(state: Partial<KitchenState>, config: KitchenConf
     ...state,
     colors: { ...config.defaultState.colors, ...(state.colors ?? {}) },
   };
-  const { min, max } = config.wallLength;
+  // Measured rooms take real lengths (wider limits than the sliders).
+  const [min, max] = merged.room ? ROOM_LIMITS.wall : [config.wallLength.min, config.wallLength.max];
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)));
   merged.walls = [clamp(merged.walls[0]), clamp(merged.walls[1]), clamp(merged.walls[2])];
+  if (!merged.room && merged.layout === "P") merged.layout = "L";
   return merged;
+}
+
+/** The first design of the configurator: with a room of default sizes when the measurements step is on. */
+export function startState(config: KitchenConfiguratorConfig): KitchenState {
+  const s = normalizeState(config.defaultState, config);
+  return config.realMeasurements ? normalizeState({ ...s, room: s.room ?? defaultRoom() }, config) : s;
 }
 
 export function isCustomColor(ref: ColorRef) {
@@ -81,7 +90,7 @@ export function sanitizeState(raw: unknown, config: KitchenConfiguratorConfig): 
 
   return normalizeState(
     {
-      layout: pick(r.layout, ids(config.layouts), d.layout) as KitchenState["layout"],
+      layout: pick(r.layout, config.realMeasurements ? [...ids(config.layouts), "P"] : ids(config.layouts), d.layout) as KitchenState["layout"],
       walls: walls as KitchenState["walls"],
       island: bool(r.island, d.island),
       door: pick(r.door, ids(config.doorStyles), d.door) as KitchenState["door"],
@@ -111,6 +120,7 @@ export function sanitizeState(raw: unknown, config: KitchenConfiguratorConfig): 
       ...(config.islandTops ? { islandTop: pick(r.islandTop, ids(config.islandTops), d.islandTop ?? "standard") as KitchenState["islandTop"] } : {}),
       ...(config.shelfColors ? { shelf: pick(r.shelf, ids(config.shelfColors), undefined as string | undefined) } : {}),
       cabinets: sanitizeCabinets(r.cabinets),
+      ...(config.realMeasurements ? { room: sanitizeRoom(r.room) ?? defaultRoom() } : {}),
     },
     config,
   );

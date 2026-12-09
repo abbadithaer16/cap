@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 
 import brand from "@/brand.config";
-import { startHref } from "@/components/pages/configurator";
+import { realMeasurements, startHref } from "@/components/pages/configurator";
 import { container } from "@/components/ui";
 import { dictionary } from "@/i18n";
 import { picture } from "@/lib/assets";
@@ -52,7 +52,7 @@ export function KitchensSection({ lang }: { lang: Lang }) {
                   <span className="font-display text-lg leading-snug font-bold">{k.title[lang]}</span>
                   {k.blurb && <span className="mt-1 text-[15px] leading-snug text-muted">{k.blurb[lang]}</span>}
                   <span className="mt-auto inline-flex min-h-10 items-center gap-1 pt-3 text-sm font-bold text-accent-ink">
-                    {d.open}
+                    {realMeasurements ? dictionary(lang).projects.applyStyle : d.open}
                     <ArrowRight className="size-3.5 shrink-0 rtl:rotate-180" aria-hidden="true" />
                   </span>
                 </span>

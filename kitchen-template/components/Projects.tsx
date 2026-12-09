@@ -2,7 +2,7 @@ import { ImagePlus } from "lucide-react";
 
 import brand from "@/brand.config";
 import { Gallery } from "@/components/Gallery";
-import { startHref } from "@/components/pages/configurator";
+import { realMeasurements, startHref } from "@/components/pages/configurator";
 import { container } from "@/components/ui";
 import { dictionary } from "@/i18n";
 import { folderPictures } from "@/lib/assets";
@@ -47,7 +47,7 @@ export function Projects({ lang }: { lang: Lang }) {
           <Gallery
             photos={photos}
             dir={dirOf(lang)}
-            labels={{ enlarge: d.enlarge, startFrom: d.startFrom, gallery: d.gallery, close: d.close, previous: d.previous, next: d.next }}
+            labels={{ enlarge: d.enlarge, startFrom: realMeasurements ? d.applyStyle : d.startFrom, gallery: d.gallery, close: d.close, previous: d.previous, next: d.next }}
             {...(brand.galleryStart ? { startStyle: brand.galleryStart } : {})}
             {...(brand.galleryColumns ? { columns: brand.galleryColumns } : {})}
           />

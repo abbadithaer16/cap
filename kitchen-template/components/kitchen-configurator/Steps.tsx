@@ -6,10 +6,13 @@ import type { CSSProperties, ReactNode } from "react";
 import { colorName, findColor, isCustomColor } from "./defaults";
 import { BacksplashSwatch, DoorIcon, HandleIcon, LayoutIcon, WorktopSwatch } from "./icons";
 import { formatMeters } from "./message";
+import { WALLS_OF } from "./room";
 import type { CabinetColor, ColorTarget, ConfiguratorText, KitchenConfiguratorConfig, KitchenState } from "./types";
 
 export const STEP_KEYS = ["layout", "door", "finish", "worktop", "handles", "extras"] as const;
-export type StepKey = (typeof STEP_KEYS)[number];
+/** With real measurements, the first step is the customer's own kitchen. */
+export const MEASURED_STEP_KEYS = ["room", "door", "finish", "worktop", "handles", "extras"] as const;
+export type StepKey = (typeof STEP_KEYS)[number] | (typeof MEASURED_STEP_KEYS)[number];
 export type TargetChoice = "all" | ColorTarget;
 
 interface StepProps {
@@ -27,7 +30,6 @@ interface StepProps {
   idPrefix: string;
 }
 
-const WALLS_PER_LAYOUT = { I: 1, L: 2, U: 3 } as const;
 
 /** CSS-only swatch: flat paint, a few stripes suggesting the wood grain, or soft clouds for stone and metal looks. */
 export function swatchStyle(c: CabinetColor): CSSProperties {
@@ -162,7 +164,7 @@ export function StepContent(props: StepProps) {
   const { step, state, config, text, islandFits, update, idPrefix } = props;
 
   if (step === "layout") {
-    const count = WALLS_PER_LAYOUT[state.layout];
+    const count = WALLS_OF[state.layout];
     const { min, max, step: inc } = config.wallLength;
     return (
       <div className="space-y-5">
@@ -476,7 +478,7 @@ function ExtrasStep({ state, config, text, update, idPrefix, fridgeNeededWall, i
       <section className="space-y-3">
         <SectionTitle>{text.fridge}</SectionTitle>
         <Chips name={`${idPrefix}-fridge`} options={config.fridges} value={state.fridge} onChange={(v) => update({ fridge: v })} />
-        {state.fridge !== "none" && (
+        {state.fridge !== "none" && !state.room?.fridge && (
           <Chips
             legend={text.fridgePosition}
             name={`${idPrefix}-fridge-pos`}

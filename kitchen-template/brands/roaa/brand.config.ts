@@ -479,6 +479,7 @@ const brand = {
         },
         startTitle: "ابدأ من واحد من مطابخ معرضنا",
         startApplied: "تم تطبيق «{name}». عدّل اللي تبغاه.",
+        measure: { styleTitle: "طبّق ستايل من مطابخ معرضنا" },
       },
     },
     en: {
@@ -514,6 +515,7 @@ const brand = {
         message: { area: "District / area" },
         sendDialog: { area: "District / area" },
         startTitle: "Start from one of our showroom kitchens",
+        measure: { styleTitle: "Apply a style from our showroom" },
       },
     },
   },
@@ -521,7 +523,7 @@ const brand = {
   defaultLanguage: "ar",
   demo: true,
   demoRobots: "noindex",
-  siteUrl: "https://roaa-kitchens.netlify.app",
+  siteUrl: "https://roaakitchens.netlify.app",
 } satisfies BrandConfig;
 
 export default brand as BrandConfig;

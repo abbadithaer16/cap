@@ -24,6 +24,7 @@ import {
   ACESFilmicToneMapping,
   AdditiveBlending,
   BoxGeometry,
+  CanvasTexture,
   Color,
   DirectionalLight,
   DoubleSide,
@@ -37,6 +38,8 @@ import {
   PerspectiveCamera,
   PointLight,
   Quaternion,
+  SpriteMaterial,
+  SRGBColorSpace,
   Vector3,
 } from "three";
 import type { BufferGeometry, Material } from "three";
@@ -66,7 +69,8 @@ import {
   wallMaterial,
 } from "./materials";
 import { buildKitchen } from "./plan";
-import type { KitchenAnchors, KitchenPlan, MatKey, OpenPart, PickBox, Placement } from "./plan";
+import type { KitchenAnchors, KitchenPlan, MatKey, OpenPart, PickBox, Placement, RoomDimensions } from "./plan";
+import { roomDims } from "./room";
 import { floorTexture, rampTexture, woodTexture } from "./textures";
 import type { AccessoryId, KitchenConfiguratorConfig, KitchenState, LayoutId } from "./types";
 
@@ -97,6 +101,8 @@ export interface KitchenCanvasProps {
   accent?: string;
   /** Planner: key of the cabinet to show open (animated); null closes it. */
   openKey?: string | null;
+  /** Measured room: dimension lines and labels (wall lengths, ceiling, openings). */
+  showDims?: boolean;
   onReady?: () => void;
   /** Called once if the first two seconds run below 30 fps. */
   onWeak?: () => void;
@@ -121,6 +127,8 @@ const VIEWS: Record<LayoutId, View> = {
   I: { az: 0.22, polar: 1.12, azRange: [-1.05, 1.05] },
   L: { az: 0.5, polar: 1.08, azRange: [-0.3, 1.35] },
   U: { az: 0.12, polar: 1.02, azRange: [-0.85, 0.85] },
+  // Parallel: looking down the aisle from its open end.
+  P: { az: 1.571, polar: 0.92, azRange: [1.0, 2.14] },
 };
 
 export default function KitchenCanvas(props: KitchenCanvasProps) {
@@ -167,13 +175,17 @@ function Scene({
   onPick,
   accent = "#F5821F",
   openKey = null,
+  showDims = false,
   onReady,
   onWeak,
   handleRef,
 }: KitchenCanvasProps & { shadows: boolean }) {
   const invalidate = useThree((s) => s.invalidate);
   const scene = useThree((s) => s.scene);
-  const dims = useMemo(() => resolveDimensions(config), [config]);
+  // A measured room has its own ceiling height (and cabinet heights to match).
+  const baseDims = useMemo(() => resolveDimensions(config), [config]);
+  const ceiling = state.room?.ceiling;
+  const dims = useMemo(() => roomDims(baseDims, { room: ceiling ? { ceiling, openings: [] } : undefined }), [baseDims, ceiling]);
   const simple = quality === "low";
   const [w0, w1, w2] = state.walls;
 
@@ -201,11 +213,11 @@ function Scene({
   });
 
   const plan = useMemo(
-    () => buildKitchen({ ...state, walls: [w0, w1, w2] }, dims, { simple, open: shownOpen }),
+    () => buildKitchen({ ...state, walls: [w0, w1, w2] }, baseDims, { simple, open: shownOpen }),
     [
       state.layout, w0, w1, w2, state.island, state.door, state.handle, state.fridge, state.fridgePosition,
       state.led === "none", state.spots, state.pendant === "none", state.seating, state.table, state.plants, state.props,
-      state.cabinets, state.islandTop, !!state.shelf, dims, simple, shownOpen,
+      state.cabinets, state.islandTop, !!state.shelf, state.room, baseDims, simple, shownOpen,
     ],
   );
   useEffect(() => {
@@ -270,6 +282,8 @@ function Scene({
   const cz = (min.z + max.z) / 2;
   // What the camera frames: the cabinets, island, appliances and seating (not the room).
   const fitPoints = useMemo(() => collectFitPoints(plan), [plan]);
+  const dimMat = useMemo(() => new MeshBasicMaterial({ color: "#2b2925", toneMapped: false }), []);
+  useEffect(() => () => disposeLater([dimMat]), [dimMat]);
   const fitKey = useMemo(() => pointsKey(fitPoints), [fitPoints]);
   const span = Math.max(max.x - min.x, max.z - min.z) / 2 + 1.4;
 
@@ -432,6 +446,7 @@ function Scene({
         {onPick && !preview && <AccessoryBadges picks={plan.picks} color={accent} />}
         {selectedKey && <SelectionFrame pick={plan.picks.find((p) => p.key === selectedKey)} color={accent} />}
       </group>
+      {showDims && plan.measure && !preview && <RoomDims measure={plan.measure} material={dimMat} config={config} />}
 
       <ContactShadows
         key={`${plan.bounds.min.join()}-${plan.bounds.max.join()}-${state.seating}-${state.table}-${state.plants}-${state.props}-${state.fridge}-${state.fridgePosition}-${state.island}`}
@@ -703,6 +718,126 @@ function PreviewTouch({ controlsRef }: { controlsRef: RefObject<OrbitControlsImp
   return null;
 }
 
+/* ------------------------------------------------------------------ */
+/* Dimensions of a measured room ("show sizes")                         */
+/* ------------------------------------------------------------------ */
+
+type V3 = [number, number, number];
+
+/** A thin dimension line from a to b (cm) with a tick at each end. */
+function DimLine({ a, b, material }: { a: V3; b: V3; material: Material }) {
+  const { pos, quat, len } = useMemo(() => {
+    const va = new Vector3(...a);
+    const vb = new Vector3(...b);
+    const d = vb.clone().sub(va);
+    const length = d.length();
+    return {
+      pos: va.clone().add(vb).multiplyScalar(0.5),
+      quat: new Quaternion().setFromUnitVectors(new Vector3(1, 0, 0), d.normalize()),
+      len: length,
+    };
+  }, [a, b]);
+  if (len < 1) return null;
+  return (
+    <group position={pos} quaternion={quat}>
+      <mesh material={material}>
+        <boxGeometry args={[len, 0.9, 0.9]} />
+      </mesh>
+      <mesh material={material} position={[-len / 2, 0, 0]}>
+        <boxGeometry args={[0.9, 12, 0.9]} />
+      </mesh>
+      <mesh material={material} position={[len / 2, 0, 0]}>
+        <boxGeometry args={[0.9, 12, 0.9]} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Fonts of the page, once loaded (labels drawn on a canvas are drawn again then). */
+function useFontsReady() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    document.fonts?.ready.then(() => live && setReady(true));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return ready;
+}
+
+/**
+ * A label in the 3D view, drawn on a canvas and shown as a sprite of fixed
+ * screen size, on top of everything (so it is in the saved picture too).
+ */
+function DimLabel({ text, position, dark, fontsReady }: { text: string; position: V3; dark?: boolean; fontsReady: boolean }) {
+  const height = useThree((s) => s.size.height);
+  const camera = useThree((s) => s.camera) as PerspectiveCamera;
+  const { material, aspect } = useMemo(() => {
+    const k = 4;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    const family = getComputedStyle(document.body).fontFamily || "sans-serif";
+    const font = `700 ${12 * k}px ${family}`;
+    ctx.font = font;
+    const w = Math.ceil(ctx.measureText(text).width + 18 * k);
+    const h = 21 * k;
+    canvas.width = w;
+    canvas.height = h;
+    ctx.font = font;
+    ctx.direction = document.documentElement.dir === "rtl" ? "rtl" : "ltr";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.beginPath();
+    ctx.roundRect(k, k, w - 2 * k, h - 2 * k, (h - 2 * k) / 2);
+    ctx.fillStyle = dark ? "rgba(26, 24, 22, 0.9)" : "rgba(255, 255, 255, 0.96)";
+    ctx.fill();
+    if (!dark) {
+      ctx.lineWidth = k;
+      ctx.strokeStyle = "rgba(20, 20, 20, 0.18)";
+      ctx.stroke();
+    }
+    ctx.fillStyle = dark ? "#ffffff" : "#1a1816";
+    ctx.fillText(text, w / 2, h / 2 + k * 0.5);
+    const map = new CanvasTexture(canvas);
+    map.colorSpace = SRGBColorSpace;
+    return {
+      material: new SpriteMaterial({ map, depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, toneMapped: false }),
+      aspect: w / h,
+    };
+    // fontsReady: drawn again once the page font is there.
+  }, [text, dark, fontsReady]);
+  useEffect(() => () => disposeLater([material.map, material]), [material]);
+  // Fixed height in CSS pixels: the sprite keeps its share of the view at any distance.
+  const s = (21 / Math.max(1, height)) * 2 * Math.tan(((camera.fov ?? 36) * Math.PI) / 360);
+  return <sprite position={position} scale={[s * aspect, s, 1]} material={material} renderOrder={20} />;
+}
+
+const m = (p: V3): V3 => [p[0] / 100, p[1] / 100, p[2] / 100];
+
+/** Wall lengths, ceiling height and opening widths: lines (cm, in the room) and labels (metres). */
+function RoomDims({ measure, material, config }: { measure: RoomDimensions; material: Material; config: KitchenConfiguratorConfig }) {
+  const t = config.text.measure;
+  const fontsReady = useFontsReady();
+  return (
+    <>
+      <group scale={0.01}>
+        {measure.walls.map((w) => (
+          <DimLine key={`w${w.wall}`} a={w.a} b={w.b} material={material} />
+        ))}
+        {measure.height && <DimLine a={measure.height.a} b={measure.height.b} material={material} />}
+      </group>
+      {measure.walls.map((w) => (
+        <DimLabel key={`w${w.wall}`} text={`${t.wallNames[w.wall]} · ${w.cm} ${t.cm}`} position={m(w.at)} dark fontsReady={fontsReady} />
+      ))}
+      {measure.height && <DimLabel text={`↕ ${measure.height.cm} ${t.cm}`} position={m(measure.height.at)} fontsReady={fontsReady} />}
+      {measure.openings.map((o, i) => (
+        <DimLabel key={`o${i}`} text={`↔ ${o.cm} ${t.cm}`} position={m(o.at)} fontsReady={fontsReady} />
+      ))}
+    </>
+  );
+}
+
 /** Share of the canvas the kitchen should fill (the larger of width and height). */
 const FILL = { full: 0.8, preview: 0.86 };
 const FIT_KEYS: MatKey[] = ["frontUpper", "frontLower", "frontIsland", "carcassUpper", "carcassLower", "carcassIsland", "worktop", "splash", "steel"];
@@ -710,13 +845,15 @@ const FIT_KEYS: MatKey[] = ["frontUpper", "frontLower", "frontIsland", "carcassU
 /** Points (metres, xyz) the camera should keep in frame: furniture vertices plus seating. */
 function collectFitPoints(plan: KitchenPlan): Float32Array {
   const out: number[] = [];
+  // Cabinets up to a high ceiling count; chimney stacks above them don't.
+  const top = Math.max(235, plan.cabinetTop + 1);
   for (const key of FIT_KEYS) {
     const pos = plan.geometries[key]?.getAttribute("position");
     if (!pos) continue;
     const stride = Math.max(1, Math.ceil(pos.count / 3000));
     for (let i = 0; i < pos.count; i += stride) {
       // Chimney stacks run up to the ceiling: frame the cabinets, not the stacks.
-      if (pos.getY(i) > 235) continue;
+      if (pos.getY(i) > top) continue;
       out.push(pos.getX(i) / 100, pos.getY(i) / 100, pos.getZ(i) / 100);
     }
   }
